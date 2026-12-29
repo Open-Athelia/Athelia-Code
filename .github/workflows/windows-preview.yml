@@ -1,0 +1,46 @@
+name: Windows desktop preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'Open-Athelia/Athelia-Code' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      OPENCODE_RUNE_BUNDLE_CLI: '0'
+      OPENCODE_RUNE_VERSION: '0.0.1'
+      OPENCODE_RUNE_BUILD_CHANNEL: dev
+      OPENCODE_RUNE_APP_NAME: Athelia
+      OPENCODE_RUNE_WINDOW_TITLE: Athelia
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
+          rustc --version
+          cargo --version
+      - name: Build one-file desktop with MSVC
+        shell: pwsh
+        run: cargo build --locked -j 3 -p opencode-desktop --bin opencode-desktop --no-default-features --features knobs
+      - name: Record preview identity
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force preview | Out-Null
+          $src = 'target/debug/opencode-desktop.exe'
+          if (-not (Test-Path -LiteralPath $src)) { throw "missing $src" }
+          Copy-Item -LiteralPath $src -Destination preview/athelia.exe -Force
+          $digest = (Get-FileHash preview/athelia.exe -Algorithm SHA256).Hash
+          "Commit: $env:GITHUB_SHA`nSHA256: $digest" | Tee-Object -FilePath preview/build.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: athelia-unsigned-preview-${{ github.sha }}
+          path: preview/
+          if-no-files-found: error
+          retention-days: 3
