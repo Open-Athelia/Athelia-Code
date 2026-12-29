@@ -20,6 +20,19 @@ const SMALL: TextStyle = TextStyle::new(12.0, 440.0).lh(17.0);
 const LABEL: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
 const MONO: TextStyle = TextStyle::new(12.0, 520.0).lh(17.0).mono();
 
+/// Tracked read of the inference slot for render-time status surfaces (the Settings account card,
+/// the open Connect dialog, and the draft welcome card). Inference events write through
+/// `try_get_mut`, so a tracked read here refreshes pending, denied, failed, cancelled, connected
+/// and disconnected states without waiting for an unrelated account profile update. Background
+/// helpers outside `view` keep using untracked reads.
+fn ui_slot(s: &App) -> Option<&Inference> {
+    s.kernel.slots.try_get(&INFERENCE_SLOT)
+}
+
+fn ui_state(s: &App) -> Option<&State> {
+    ui_slot(s).map(|inf| &inf.state)
+}
+
 fn action_button(p: &Pal, key: &str, label: &str, primary: bool, disabled: bool, on_press: impl Fn(&mut App, &mut Tx) + 'static) -> El {
     let mut b = row()
         .key(key.to_owned())
@@ -70,10 +83,10 @@ fn maybe_notice(p: &Pal, notice: Option<&str>) -> Option<El> {
 }
 
 fn state_actions(s: &App, p: &Pal) -> (String, String, Vec<El>) {
-    let Some(inf) = s.kernel.slots.try_untracked(&INFERENCE_SLOT) else {
+    let Some(state) = ui_state(s) else {
         return ("Connect Athelia".to_owned(), "Checking connection.".to_owned(), Vec::new());
     };
-    match &inf.state {
+    match state {
         State::Checking | State::Restoring { .. } => (
             "Checking Athelia".to_owned(),
             "Verifying your saved account and connection.".to_owned(),
@@ -153,10 +166,13 @@ fn state_actions(s: &App, p: &Pal) -> (String, String, Vec<El>) {
 }
 
 pub(super) fn dialog(s: &App, cx: &mut Cx<App>) -> Vec<El> {
-    let Some(inf) = s.kernel.slots.try_untracked(&INFERENCE_SLOT) else { return Vec::new() };
-    if inf.dialog != Dialog::Open {
+    // Gate while closed without subscribing the window region, then take a tracked slot read once
+    // open so every inference transition repaints the dialog.
+    let open = s.kernel.slots.try_untracked(&INFERENCE_SLOT).is_some_and(|inf| inf.dialog == Dialog::Open);
+    if !open {
         return Vec::new();
     }
+    let Some(inf) = ui_slot(s) else { return Vec::new() };
     let p: &Pal = &crate::palette::pal(s.dark(cx));
     let (title, body, actions) = state_actions(s, p);
     let mut content = col()
@@ -217,6 +233,7 @@ fn shell_button(p: &Pal, key: &str, label: &str, primary: bool, disabled: bool, 
 
 /// Prominent first-run welcome card shown on the new-session surface until inference is connected.
 pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
+    let state = ui_state(s);
     if super::is_connected(s) {
         return None;
     }
@@ -229,10 +246,7 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
         let (label, body, _) = state_actions(s, p);
         (format!("Welcome to Athelia — {label}"), body)
     };
-    let connectable_state = matches!(
-        s.kernel.slots.try_untracked(&INFERENCE_SLOT).map(|i| &i.state),
-        Some(State::Disconnected { .. } | State::Blocked { .. })
-    );
+    let connectable_state = matches!(state, Some(State::Disconnected { .. } | State::Blocked { .. }));
     let can_connect = connectable_state
         && s.live()
         && crate::servers::sidecar::provider_injection_supported()
@@ -264,7 +278,7 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
                 .wrap()
                 .w_full(),
         );
-    if let Some(notice) = maybe_notice(p, match s.kernel.slots.try_untracked(&INFERENCE_SLOT).map(|i| &i.state) {
+    if let Some(notice) = maybe_notice(p, match state {
         Some(State::Disconnected { notice, .. }) => notice.as_deref(),
         _ => None,
     }) {
@@ -366,7 +380,7 @@ pub(crate) fn settings_section(s: &App, p: &Pal) -> El {
         )
         .child(text(title).font(SMALL).color(p.text).wrap().w_full())
         .child(text(body).font(SMALL).color(p.muted).wrap().w_full());
-    if let Some(notice) = maybe_notice(p, match s.kernel.slots.try_untracked(&INFERENCE_SLOT).map(|i| &i.state) {
+    if let Some(notice) = maybe_notice(p, match ui_state(s) {
         Some(State::Connected { notice, .. }) => notice.as_deref(),
         _ => None,
     }) {
