@@ -155,38 +155,26 @@ fn observe<S: TimelineHost>(s: &S, session: &str, c: &Call, live: bool) -> bool 
     let visible = STORE.with(|cell| {
         let mut store = cell.borrow_mut();
         let pos = store.entries.iter().position(|e| e.key == key);
-        let entry = match pos {
-            Some(pos) => {
-                let mut entry = store.entries.remove(pos);
-                let old = entry.phase;
-                let event = if active {
-                    Event::Active
-                } else {
-                    Event::Terminal { now_ms, recent, first_seen: false }
-                };
-                let (next, _) = old.step(event);
-                if next != old {
-                    entry.phase = next;
-                    changed = true;
-                }
-                entry
-            }
-            None => {
-                let event = if active {
-                    Event::Active
-                } else {
-                    Event::Terminal { now_ms, recent, first_seen: true }
-                };
-                let (next, _) = Phase::Collapsed.step(event);
-                // Never-store terminal calls that would stay collapsed: they have no preview to
-                // show and storing them would only churn the bounded LRU with idle rows.
-                if next == Phase::Collapsed {
-                    return false;
-                }
-                changed = true;
-                Entry { key: key.clone(), phase: next }
-            }
+        let (mut entry, fresh) = match pos.and_then(|pos| store.entries.remove(pos)) {
+            Some(entry) => (entry, false),
+            None => (Entry { key: key.clone(), phase: Phase::Collapsed }, true),
         };
+        let old = entry.phase;
+        let event = if active {
+            Event::Active
+        } else {
+            Event::Terminal { now_ms, recent, first_seen: fresh }
+        };
+        let (next, _) = old.step(event);
+        // Never-store terminal calls that would stay collapsed: they have no preview to
+        // show and storing them would only churn the bounded LRU with idle rows.
+        if fresh && next == Phase::Collapsed {
+            return false;
+        }
+        if next != old {
+            entry.phase = next;
+            changed = true;
+        }
         let phase = entry.phase;
         store.entries.push_back(entry);
         while store.entries.len() > MAX_ENTRIES {
@@ -618,7 +606,7 @@ fn redact_line(line: &str) -> String {
             continue;
         }
         // Word/token prefixes (sk-..., ghp_..., Bearer <token>, etc.)
-        if (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+        if i == 0 || !bytes[i - 1].is_ascii_alphanumeric() {
             if lower[i..].starts_with("bearer ") {
                 out.push_str(&line[copy_from..i]);
                 out.push_str("Bearer [redacted]");
@@ -656,7 +644,6 @@ fn redact_line(line: &str) -> String {
                 if matches!(key.as_str(), "authorization" | "proxy-authorization" | "cookie" | "set-cookie") {
                     redact_rest_of_line(&mut out, &line[rest_start..]);
                     copy_from = line.len();
-                    i = line.len();
                     break;
                 }
                 if lower[rest_start..].starts_with("bearer ") {
