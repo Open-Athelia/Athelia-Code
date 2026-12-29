@@ -393,7 +393,21 @@ fn windows_from_limits(limits: &Value) -> Result<Vec<WindowView>, String> {
         let used = pointer_u64(limits, &format!("{base}/used"))?;
         let limit = pointer_u64(limits, &format!("{base}/limit"))?;
         let resets_at_ms = pointer_i64_nonneg(limits, &format!("{base}/resetsAt"))?;
-        windows.push(WindowView { label, used, limit, resets_at_ms });
+        let next_credit_at_ms = if label == "5-hour" {
+            match limits.pointer("/windows/fiveHour/nextCreditAt") {
+                None | Some(Value::Null) => None,
+                Some(value) => {
+                    let at = value.as_i64().filter(|at| *at >= 0).ok_or_else(invalid_response)?;
+                    if at > 0 && resets_at_ms > 0 && at > resets_at_ms {
+                        return Err(invalid_response());
+                    }
+                    (at > 0).then_some(at)
+                }
+            }
+        } else {
+            None
+        };
+        windows.push(WindowView { label, used, limit, resets_at_ms, next_credit_at_ms });
     }
     Ok(windows)
 }

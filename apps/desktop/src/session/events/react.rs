@@ -95,6 +95,9 @@ impl App {
             }
         }
         let reacted = self.react_with(e, Some(tx));
+        if e.ty.as_str() == "session.usage.updated" && e.done.usage_only {
+            crate::account::refresh_on_usage(self, tx);
+        }
         // An inbox event can admit the next waiting Requeue; this commit still owns the `Tx`.
         reacted | promoted | crate::queue::flush_descents(self, tx)
     }

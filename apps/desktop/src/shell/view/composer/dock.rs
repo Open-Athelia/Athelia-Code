@@ -336,7 +336,7 @@ fn composer_body_hash(s: &App, p: &Pal, pending_stamp: u64, chrome_stamp: u64) -
         (s.narrow(), s.layout.narrow.sm(), opencode_ui::style::a11y_active()),
         session_view::scroller::device_scale().to_bits(),
         crate::keymap::overrides::version(),
-        (crate::account::inference::version(s), crate::account::limit::version(s)),
+        (crate::account::inference::version(s), crate::account::limit::version(s), crate::account::version(s)),
         (crate::speech::listening(s), dictation_stamp(s), s.settings.spellcheck),
     )
         .hash(&mut h);
@@ -435,7 +435,7 @@ pub(in crate::shell::view) fn composer_dock_hash(
         pill_tip_ver,
         (is_child, missing, free_limited, session_chrome, queue_key, body_hash),
         (crate::go_limit::dock_stamp(s), pending_stamp, selected_badge),
-        (crate::account::inference::version(s), crate::account::limit::version(s)),
+        (crate::account::inference::version(s), crate::account::limit::version(s), crate::account::version(s)),
     );
     let mut h = DefaultHasher::new();
     inputs.hash(&mut h);

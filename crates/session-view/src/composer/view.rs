@@ -16,16 +16,15 @@ const SCROLLBAR: f32 = 8.0;
 /// Single-line prompt editor height (`20 pt` line + `18 pt` top + `10 pt` bottom padding).
 const EDITOR_MIN_H: f32 = 20.0 + 18.0 + 10.0;
 
-/// The prompt's name and the suggestion row it names, for a screen reader: built only while one
-/// reads the window, so a keystroke without one makes nothing for them.
+/// The prompt's accessible name is always present; the suggestion row it names is added only
+/// while an assistive client reads the window, so a keystroke without one makes nothing extra.
 fn named_prompt<S: ComposerHost>(s: &S, prompt: El) -> El {
+    let prompt = prompt.label_static(opencode_i18n::t!("ui.promptInput.label"));
     if !s.assistive() {
         return prompt;
     }
     // Nothing highlighted names no row.
-    prompt
-        .label_static(opencode_i18n::t!("ui.promptInput.label"))
-        .active_descendant(s.composer_active_option().unwrap_or_default())
+    prompt.active_descendant(s.composer_active_option().unwrap_or_default())
 }
 
 /// `editor.tsx:313, 324`: the prompt takes the direction of its text (`dir="auto"`) and each of

@@ -8,6 +8,7 @@
 //! exact canonical issuer origin; it never enters plaintext files, logs, prompts or URLs. Account
 //! sign-in is independent of local activity sharing and of model provider credentials.
 
+pub(crate) mod five_hour;
 mod http;
 pub(crate) mod inference;
 pub(crate) mod limit;
@@ -753,6 +754,19 @@ pub(super) fn adopt_browser_signed_in(
     guard.accept();
     tx.instant();
     true
+}
+
+/// Refresh verified account/limits after an actual live usage change so fresh server values can
+/// update account surfaces (including the five-hour indicator). No polling timer is added; the
+/// state machine ignores further usage events while a refresh is already in flight.
+pub(crate) fn refresh_on_usage(s: &mut App, tx: &mut Tx) {
+    let signed_in = matches!(
+        s.kernel.slots.try_untracked(&ACCOUNT_SLOT).map(|account| &account.state),
+        Some(State::SignedIn { .. })
+    );
+    if signed_in && s.live() {
+        refresh(s, tx);
+    }
 }
 
 /// Reconciles an explicit account refresh with the limit state.

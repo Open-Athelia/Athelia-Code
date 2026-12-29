@@ -60,6 +60,9 @@ pub(super) struct WindowView {
     pub(super) limit: u64,
     /// Epoch milliseconds from `/api/device/limits` `windows.*.resetsAt`.
     pub(super) resets_at_ms: i64,
+    /// Optional verified earliest credit return time (`windows.fiveHour.nextCreditAt`, epoch ms).
+    /// `None` when the server did not report a verified earliest expiry.
+    pub(super) next_credit_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

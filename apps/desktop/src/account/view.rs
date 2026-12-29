@@ -415,7 +415,11 @@ fn profile_view(s: &App, p: &Pal, profile: &super::model::Profile, notice: Optio
                                         .color(p.text),
                                 )
                                 .child(
-                                    text(window_reset_label(window.resets_at_ms, now_ms))
+                                    text(if window.label == "5-hour" {
+                                        super::five_hour::timing_label(window, now_ms)
+                                    } else {
+                                        window_reset_label(window.resets_at_ms, now_ms)
+                                    })
                                         .key("reset")
                                         .font(SMALL)
                                         .color(p.faint)

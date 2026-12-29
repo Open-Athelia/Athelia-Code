@@ -75,6 +75,9 @@ pub(super) fn draft_region(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         draft::composer_stamp(s, p),
         [panel_sz.0.to_bits(), panel_sz.1.to_bits()],
         crate::plugin_host::ui::slots::slot_surfaces_version(s, opencode_plugin_spec::SlotName::NewSessionComposerAfter),
+        // The native draft scroller gains/loses its 8 pt gutter after the overflow measurement;
+        // that thread-local fit is untracked, so include it as an explicit region input.
+        session_view::scroller::gutter("athelia-home-scroll") > 0.0,
     );
     let page = rune::region_with("draft", inputs, || draft_page(s, p, panel_sz));
     if *s.diag.debug {

@@ -206,6 +206,7 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
         session_view::style::hover_none(),
         (s.narrow(), s.layout.narrow.sm()),
         crate::keymap::overrides::version(),
+        crate::account::version(s),
         crate::speech::listening(s),
         (queues, editing_ready, has_queue, meta.has_effort, meta.homepage),
         (
@@ -251,6 +252,7 @@ pub(super) fn trailing(s: &App, p: &Pal, scope: &str) -> Vec<El> {
         session_view::style::hover_none(),
         (s.narrow(), s.layout.narrow.sm()),
         crate::keymap::overrides::version(),
+        crate::account::version(s),
         crate::speech::listening(s),
         (
             &meta.selected.model,
@@ -301,8 +303,9 @@ fn items_inner(
     let has_mic = crate::dictation::toolbar(s, p).is_some();
     let dictating = crate::dictation::is_active(s);
     let shell_w = shell_exit_w(s);
+    let allowance_w = crate::account::five_hour::visible(s).then_some(crate::account::five_hour::COMPOSER_WIDTH);
     let fold_with = |effort_w: Option<f32>| {
-        folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, has_mic, dictating)
+        folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, allowance_w, has_mic, dictating)
     };
     let native_effort = !meta.homepage;
     let fold = fold_with(m.effort_w.filter(|_| native_effort && !m.default_effort));
@@ -340,6 +343,9 @@ fn items_inner(
         if let Some(sp) = session_view::pickers::view::speed_trigger(s, p, fold.chevrons) {
             out.push(hidden(sp));
         }
+    }
+    if let Some(allowance) = crate::account::five_hour::composer(s, p) {
+        out.push(hidden(allowance));
     }
     let actions = (!s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell())
         .then(|| {
@@ -379,7 +385,8 @@ fn fold_for_mic(s: &App, scope: &str, dictating: bool, meta: &ToolbarModelMeta) 
     let m = meta.measured(s);
     let shell_w = shell_exit_w(s);
     let eff = m.effort_w.filter(|_| !meta.homepage && !m.default_effort);
-    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, true, dictating)
+    let allowance_w = crate::account::five_hour::visible(s).then_some(crate::account::five_hour::COMPOSER_WIDTH);
+    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, allowance_w, true, dictating)
 }
 
 fn shell_exit_w(s: &App) -> Option<f32> {
@@ -400,6 +407,7 @@ fn folds(
     model_w: [f32; 2],
     badge_w: f32,
     effort_w: Option<f32>,
+    allowance_w: Option<f32>,
     mic: bool,
     dictating: bool,
 ) -> narrow::Toolbar {
@@ -416,6 +424,9 @@ fn folds(
             count += 1;
         };
         if let Some(w) = shell_w {
+            push(w);
+        }
+        if let Some(w) = allowance_w {
             push(w);
         }
         if mic && (t.mic || dictating) {

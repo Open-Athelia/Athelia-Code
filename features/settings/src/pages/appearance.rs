@@ -16,9 +16,10 @@ use crate::preferences::{self, ChoiceCurrent, ChoiceWrite, PreferenceKey, Prefer
 use crate::types::{CODE_FONTS, Font, ReduceMotion, Renderer, RendererOverride, Scheme, TERMINAL_FONTS, TextRenderer, UI_FONTS, ZOOM_LEVELS};
 use crate::{Settings, list, setting, setting_with};
 
-/// Desktop's defaults, shown as each field's placeholder (`sansDefault`, `monoDefault`,
-/// `terminalDefault`, `packages/app/src/settings/model.tsx:41-45`, `opencode#64797`).
-const UI_DEFAULT: &str = "Inter";
+/// Font-row placeholders shown while a default is selected: the saved default is stored as an
+/// empty field. UI defaults to Athelia's Geist (with the bundled Inter fallback); code and
+/// terminal default to OpenMono.
+const UI_DEFAULT: &str = UI_FONTS[0].name;
 const CODE_DEFAULT: &str = "OpenMono";
 const TERMINAL_DEFAULT: &str = "OpenMono";
 
