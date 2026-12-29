@@ -174,7 +174,7 @@ pub(super) fn session_body(
         with_header && !loading && !opening_inert && super::execution::reserves(s, header_target);
     // Detailed vs compact (Live activity off) strip; both still mask the timeline top.
     let execution_inset = if execution_reserve {
-        super::execution::inset(s, header_target)
+        super::execution::inset(s)
     } else {
         0.0
     };

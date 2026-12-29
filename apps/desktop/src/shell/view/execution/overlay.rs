@@ -1,4 +1,4 @@
-//! Pinned execution strip overlay and first authentic work-event rail.
+//! Pinned execution strip overlay and opt-in operation-history card.
 
 use opencode_i18n::t;
 use opencode_kit::model::ToolStatus;
@@ -172,8 +172,10 @@ pub(in crate::shell::view) fn overlay(s: &App, p: &Pal, session: &str) -> El {
                 .on_press(|s: &mut App, tx: &mut Tx| toggle_live(s, tx)),
             )
     };
-    // Only the strip area paints the opaque timeline mask. The live work stage renders inline
-    // inside the running turn's tail in the conversation (see `inline_stage`), not under the strip.
+    // Only the strip reserves room and paints the opaque timeline mask. Live work previews stay
+    // inline in the conversation (see `inline_stage` and the running turn's tail); no second
+    // automatic "Latest work" overlay duplicates them or covers a preview. Operation history
+    // remains the user-opened card below the strip.
     let strip_h = if live { live_h } else { COMPACT_CARD_H };
     let strip_pb = (base_inset - 8.0 - strip_h).max(6.0);
     let strip_wrap = col()
@@ -185,19 +187,6 @@ pub(in crate::shell::view) fn overlay(s: &App, p: &Pal, session: &str) -> El {
         .pb(strip_pb)
         .child(strip);
     root = root.child(strip_wrap);
-    if live && !s.kernel.slots.get(&super::VISIBILITY).history {
-        if let Some(rail) = super::activity_preview::live_rail(s, p, session, &view) {
-            root = root.child(
-                col()
-                    .key("execution-live-wrap")
-                    .w_full()
-                    .items_center()
-                    .fill(p.bg_base)
-                    .pb(8.0)
-                    .child(rail),
-            );
-        }
-    }
     if live && s.kernel.slots.get(&super::VISIBILITY).history {
         root = root.child(super::activity_preview::card(s, p, session, &view).mt(6.0));
     }

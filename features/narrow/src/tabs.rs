@@ -111,7 +111,9 @@ pub fn trigger<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
         .on_press(|s: &mut H, tx: &mut Tx| toggle_tabs_drawer(s, tx))
         .children(open.then(|| wash(p.hover, 6.0)))
         .child(row().key("avatar").size(16.0, 16.0).center().child(lead))
-        .child(text(title).key("title").font(ROW).color(p.text).truncate().grow(1.0).shrink().min_w(0.0))
+        // Keep the tab count beside the title: the trigger already spans the bar, so letting the
+        // title grow floated the count to the far edge where it read as a stray glyph.
+        .child(text(title).key("title").font(ROW).color(p.text).truncate().shrink().min_w(0.0))
         .children(busy.then(|| activity_ring(p)))
         .child(text(s.tab_count().to_string()).key("count").font(ROW).color(p.muted));
     if open {

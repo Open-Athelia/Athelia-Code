@@ -77,7 +77,7 @@ license = "MIT"
 # desktop-only features `accessibility`, `dbus`, `metal-backend`, `svg`, `x11` and macOS `ogg-audio`
 # are enabled under `cfg(not(target_arch = "wasm32"))` in `apps/desktop/Cargo.toml` so `opencode-web`
 # uses browser-native SVG/Canvas 2D icons without linking `resvg`/`usvg`).
-rune = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232", default-features = false, features = ["hunspell", "media"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232", default-features = false, features = ["hunspell", "media", "woff2"] }
 rune-core = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232", default-features = false }
 rune-text = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232", default-features = false }
 rune-kit = { package = "rune-kit-core", git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }

@@ -4,9 +4,10 @@
 //! - the Athelia state glyph reflects Idle / Processing / Executing / Waiting / Completed / Failed;
 //! - the activity strip lists the latest turn's actual tool operations, their observed status,
 //!   and durations only when both start and end timestamps exist in the transcript;
-//! - the live stage under the strip follows the current operation with the real artifact it
-//!   touches: the actual file content for reads, the real applied patch (or file content) for
-//!   edits, and the actual command output for shell calls. It closes when the turn settles;
+//! - the live stage rendered inline in the running turn's tail follows the current operation with
+//!   the real artifact it touches: the actual file content for reads, the real applied patch (or
+//!   file content) for edits, and the actual command output for shell calls. It closes when the
+//!   turn settles; no duplicate automatic overlay covers it;
 //! - operation history expands the same real operations, and follow mode only opens files that
 //!   an actual read/edit touched, through the existing side-pane file infrastructure;
 //! - no progress percentages, fabricated steps, reasoning text, or artificial delays are used.
@@ -36,8 +37,6 @@ pub(super) use overlay::*;
 pub(super) const INSET: f32 = 104.0;
 /// Height reserved when Live activity is off: essential status only.
 pub(super) const COMPACT_INSET: f32 = 62.0;
-/// Extra space reserved under the strip when the first authentic work event rail is visible.
-pub(super) const LIVE_RAIL_INSET: f32 = 82.0;
 const CARD_H: f32 = 74.0;
 const CHECK_CARD_H: f32 = 90.0;
 const COMPACT_CARD_H: f32 = 40.0;
@@ -198,21 +197,10 @@ fn return_to_conversation(s: &mut App, tx: &mut Tx) {
     s.focus_composer(tx);
 }
 
-/// Whether the first authentic work-event rail is visible under the strip for this session.
-/// Uses a cheap tail scan rather than building the full turn projection reserved for the overlay.
-pub(super) fn shows_live_rail(s: &App, session: &str) -> bool {
-    let vis = *s.kernel.slots.get(&VISIBILITY);
-    if !vis.live || vis.history {
-        return false;
-    }
-    has_live_ops(s, session)
-}
-
-/// Height the timeline must reserve for the strip: detailed or compact essential status, plus
-/// the first authentic work-event rail when it is visible without opening History.
-pub(super) fn inset(s: &App, session: &str) -> f32 {
+/// Height the timeline must reserve for the strip: detailed or compact essential status.
+pub(super) fn inset(s: &App) -> f32 {
     if s.kernel.slots.untracked(&VISIBILITY).live {
-        INSET + if shows_live_rail(s, session) { LIVE_RAIL_INSET } else { 0.0 }
+        INSET
     } else {
         COMPACT_INSET
     }

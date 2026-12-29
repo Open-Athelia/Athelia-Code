@@ -534,8 +534,10 @@ pub fn timeline_scroll<S: TimelineHost>(s: &S, p: &Pal, id: &str, scroll: El, ha
 }
 
 /// Like [`timeline_scroll`], reserving `top` points at the top for the stationary session identity
-/// header mask, 16 pt top gradient (`packages/app/src/session/session-identity-header.tsx:61-64`),
+/// header mask, 16 pt top gradient at header height (`packages/app/src/session/session-identity-header.tsx:61-64`),
 /// and scrollbar track offset so `timeline-fade-{id}` stays a `ProvenFixedRect` (`rune#6503`).
+/// A taller mask (an opaque execution strip below the header) skips the gradient so rows emerging
+/// below the overlay stay crisp in every theme instead of washing out in a light canvas.
 pub fn timeline_scroll_with_top<S: TimelineHost>(
     s: &S,
     p: &Pal,
@@ -568,9 +570,9 @@ pub fn timeline_scroll_with_top<S: TimelineHost>(
             .inert()
             .a11y_hidden()
     });
-    // `session-identity-header.tsx:61-64`: 16 pt linear ramp below the header; suppressed only
-    // when this session has an active or default-open sticky disclosure header.
-    let top_fade = (top > 0.0 && !crate::timeline::pose::has_sticky_disclosure(s, id)).then(|| {
+    // `session-identity-header.tsx:61-64`: 16 pt linear ramp below the header; suppressed when
+    // this session has a sticky disclosure header or a taller opaque overlay below the header.
+    let top_fade = (top > 0.0 && top <= crate::style::HEADER_H && !crate::timeline::pose::has_sticky_disclosure(s, id)).then(|| {
         el().key("timeline-top-fade")
             .pin(Some(10.0), Some(top), Some(10.0), None)
             .h(16.0)

@@ -108,7 +108,7 @@ pub(super) fn session_row(s: &App, p: &Pal, key: String, r: SessionRow) -> El {
         // Rename from its menu opens the Rename dialog (`project-session-row.tsx:185-197`).
         let target = Target::on(server, id, Spot::Row);
         let title_ink = if invert { p.selection_ink() } else if highlighted { p.text } else { p.muted };
-        row = row.child(text(title).key("title").font(UI_MED).color(title_ink).grow(1.0).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto));
+        row = row.child(text(title.clone()).key("title").font(UI_MED).color(title_ink).grow(1.0).shrink().min_w(0.0).truncate().help_when_truncated(title).dir(rune::Direction::Auto));
         if let Some(label) = label {
             let label_ink = if invert { p.selection_ink().alpha(0.68) } else { p.faint };
             row = row.child(text(label).key("server").font(LABEL).color(label_ink).shrink().truncate());
@@ -398,7 +398,7 @@ pub(super) struct RecentTabRow<'a> {
 
 /// One virtualized Recent / Consolidated List session row, matching vertical `TabStrip`
 /// (`tab_strip/tab.rs`: 28 pt single-line, 45 pt with metadata subtitle, `px(8)`, 16 pt avatar,
-/// fading title, and 20 pt trailing status/muted slot).
+/// ellipsized title with full-name tooltip when clipped, and 20 pt trailing status/muted slot).
 pub(super) fn recent_tab_row(
     s: &App,
     p: &Pal,
@@ -433,14 +433,36 @@ pub(super) fn recent_tab_row(
             .min_w(0.0)
             .mr(24.0)
             .dir(rune::Direction::Auto)
-            .clip_fade_x_linear(0.0, 16.0)
-            .child(text(title.clone()).key("label").font(font).color(ink).grow(1.0).shrink().truncate_fade_width(0.0).a11y_hidden()),
+            .child(
+                text(title.clone())
+                    .key("label")
+                    .font(font)
+                    .color(ink)
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .truncate()
+                    .help_when_truncated(title.clone())
+                    .a11y_hidden(),
+            ),
         None => row()
             .key("title")
             .grow(1.0)
             .shrink()
             .min_w(0.0)
-            .child(text(title.clone()).key("label").font(font).color(ink).grow(1.0).shrink().dir(rune::Direction::Auto).truncate_fade_width(16.0 / font.size).a11y_hidden()),
+            .child(
+                text(title.clone())
+                    .key("label")
+                    .font(font)
+                    .color(ink)
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0)
+                    .dir(rune::Direction::Auto)
+                    .truncate()
+                    .help_when_truncated(title.clone())
+                    .a11y_hidden(),
+            ),
     };
     let mut r = row()
         .key(format!("t-{id}"))

@@ -194,29 +194,6 @@ pub(super) fn turn_transcript<'a>(s: &'a App, session: &str) -> Option<&'a Trans
     s.transcripts.get(session)
 }
 
-/// Cheap indicator for layout space: does the latest turn contain any real tool operation?
-/// Does not clone tool records or compute summaries, so `inset` can reserve the rail height
-/// without duplicating the overlay's projection work.
-pub(super) fn has_live_ops(s: &App, session: &str) -> bool {
-    let Some(t) = turn_transcript(s, session) else {
-        return false;
-    };
-    let Some(start) = t
-        .messages
-        .iter()
-        .rposition(|m| matches!(m, Message::User { .. }))
-    else {
-        return false;
-    };
-    t.messages[start + 1..].iter().any(|m| match m {
-        Message::Assistant(a) => a
-            .parts
-            .iter()
-            .any(|part| matches!(part, Part::Tool(_))),
-        _ => false,
-    })
-}
-
 /// Whether the latest turn of `session` contains something the strip should show.
 pub(in crate::shell::view) fn reserves(s: &App, session: &str) -> bool {
     let Some(t) = turn_transcript(s, session) else {
