@@ -40,9 +40,15 @@ pub(super) fn due(account: &Account, now_ms: i64) -> TickDue {
                 TickDue::Step
             }
         }
-        State::SignedIn { profile, .. } => {
+        State::SignedIn { profile, notice } => {
             if http::origin_is_current(&profile.identity.origin) && live_matches(&profile.identity) {
-                TickDue::Idle
+                if notice.is_some() {
+                    TickDue::Idle
+                } else if let Some(at) = super::five_hour::next_wake_at(profile, now_ms) {
+                    TickDue::WakeAt(at)
+                } else {
+                    TickDue::Idle
+                }
             } else {
                 TickDue::Step
             }

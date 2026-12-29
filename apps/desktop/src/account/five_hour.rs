@@ -26,6 +26,8 @@ const NUB_W: f32 = 2.0;
 const NUB_H: f32 = 5.0;
 const TRACK_W: f32 = 12.0;
 const TRACK_H: f32 = 5.0;
+const MINUTE_MS: i64 = 60_000;
+const FIVE_HOUR_MS: i64 = 5 * 60 * 60 * 1000;
 
 fn fmt_count(value: u64) -> String {
     let digits = value.to_string();
@@ -50,6 +52,52 @@ pub(super) fn timing_label(window: &WindowView, now_ms: i64) -> String {
         ),
         _ => t!("rune.athelia.account.five_hour_rolling").to_owned(),
     }
+}
+
+fn minute_ceiling(ms: i64) -> i64 {
+    let rem = ms.rem_euclid(MINUTE_MS);
+    if rem == 0 { ms } else { ms.saturating_add(MINUTE_MS - rem) }
+}
+
+/// One finite wake at the next minute boundary when an available five-hour snapshot will cross
+/// its first credit-return / snapshot-horizon / freshness boundary. This lets an idle window
+/// become stale without a polling loop and keeps clock-driven changes out of pointer handlers.
+pub(super) fn next_wake_at(profile: &super::model::Profile, now_ms: i64) -> Option<i64> {
+    let now_min = now_ms.div_euclid(MINUTE_MS) * MINUTE_MS;
+    if profile.refreshed_at_ms > 0 && profile.refreshed_at_ms.saturating_add(FIVE_HOUR_MS) <= now_min {
+        return None;
+    }
+    let window = profile.windows.iter().find(|window| window.label == "5-hour")?;
+    if window.limit == 0 {
+        return None;
+    }
+    if window.resets_at_ms > 0 && window.resets_at_ms <= now_min {
+        return None;
+    }
+    if window.next_credit_at_ms.is_some_and(|at| at < now_min) {
+        return None;
+    }
+    let mut wake: Option<i64> = None;
+    let mut consider = |boundary: i64| {
+        let at = boundary.saturating_add(25);
+        if at > now_ms {
+            wake = Some(wake.map_or(at, |current| current.min(at)));
+        }
+    };
+    if profile.refreshed_at_ms > 0 {
+        consider(minute_ceiling(profile.refreshed_at_ms.saturating_add(FIVE_HOUR_MS)));
+    }
+    if window.resets_at_ms > 0 {
+        consider(minute_ceiling(window.resets_at_ms));
+    }
+    if let Some(next) = window.next_credit_at_ms {
+        consider(
+            next.div_euclid(MINUTE_MS)
+                .saturating_add(1)
+                .saturating_mul(MINUTE_MS),
+        );
+    }
+    wake
 }
 
 fn remaining_fill(window: &WindowView) -> f32 {
@@ -190,7 +238,7 @@ pub(crate) fn composer(s: &App, p: &Pal) -> Option<El> {
             }
             let now_ms = s.now_minute_ms();
             if profile.refreshed_at_ms > 0
-                && profile.refreshed_at_ms.saturating_add(5 * 60 * 60 * 1000) <= now_ms
+                && profile.refreshed_at_ms.saturating_add(FIVE_HOUR_MS) <= now_ms
             {
                 return Some(unavailable(p, Neutral::Stale));
             }
