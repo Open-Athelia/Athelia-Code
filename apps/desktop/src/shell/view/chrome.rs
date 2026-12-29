@@ -30,9 +30,9 @@ const TOP_ROW_H: f32 = 36.0;
 const TOP_ROW_PAD: f32 = 8.0;
 
 /// The shell's inset above the sidebar and panels (`--shell-top-inset`).
-const TOP_INSET: f32 = 8.0;
+const TOP_INSET: f32 = 0.0;
 /// Below a Windows row, Desktop keeps only the panels' outline clear.
-const TOP_INSET_UNDER_ROW: f32 = 1.0;
+const TOP_INSET_UNDER_ROW: f32 = 0.0;
 
 /// The window's chrome as this frame's view sees it: plain data read once per frame.
 #[derive(Clone, Copy, Debug, PartialEq)]

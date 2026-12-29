@@ -6,7 +6,7 @@ use opencode_i18n::t;
 use rune::{Cx, El, TextStyle, col, row, text};
 
 use crate::App;
-use crate::palette::{Elevate as _, pal};
+use crate::palette::pal;
 use super::{chrome, titlebar_height};
 
 /// `settingsMacTitlebarHeight` (`shell.tsx:45`).
@@ -17,7 +17,7 @@ const TITLE: TextStyle = TextStyle::new(13.0, 500.0).lh(16.0);
 
 /// Localized OS window title for the popped-out Settings window (`shell.tsx:99`).
 pub(crate) fn window_title() -> String {
-    [t!("sidebar.settings"), " \u{00b7} OpenCode"].concat()
+    [t!("sidebar.settings"), " \u{00b7} Athelia"].concat()
 }
 
 /// Dedicated Settings window layout (`SettingsWindowShell`).
@@ -63,7 +63,7 @@ pub(super) fn shell(s: &App, cx: &mut Cx<App>) -> El {
     } else {
         titlebar_height(zoom) / zoom
     };
-    let top_inset = if custom_titlebar { 0.0 } else { 8.0 };
+    let top_inset = 0.0;
     let (bottom, right) = super::resolve_window_slots(s, p, cx, false, top_inset, 0.0, bar_h);
     let settings_sz = cx.layout_size("panel").map_or((0.0, 0.0), |[w, h]| (w, h));
     let panel = col()
@@ -73,9 +73,8 @@ pub(super) fn shell(s: &App, cx: &mut Cx<App>) -> El {
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .radius(10.0)
+        .radius(0.0)
         .fill(p.bg_base)
-        .elevate(p.raised)
         .clip_soft(0.0)
         .child(super::settings_region(s, p, settings_sz));
     // Same unconditional tree shape as `shell()`: toggling `window.right` or `window.bottom`
@@ -94,10 +93,10 @@ pub(super) fn shell(s: &App, cx: &mut Cx<App>) -> El {
                 .shrink()
                 .min_w(0.0)
                 .h_full()
-                .pl(8.0)
+                .pl(0.0)
                 .pt(top_inset)
-                .pr(8.0)
-                .pb(8.0)
+                .pr(0.0)
+                .pb(0.0)
                 .child(panel),
         )
         .children(right.elements);

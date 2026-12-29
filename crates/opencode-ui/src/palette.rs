@@ -140,6 +140,7 @@ impl Pal {
     }
 }
 
+
 /// Desktop's v2 semantic tokens (`theme.css`, `mapping.ts`) that `Pal` doesn't carry above:
 /// what rune-kit's controls paint with, so in a chosen theme they follow it.
 #[derive(Clone, Copy, Debug)]
@@ -545,9 +546,9 @@ fn build(theme: usize, generation: u64, dark: bool, raised: bool, readable: bool
         interactive: c("icon-interactive-base"), search_bg: t.alpha(layer2, 0.6),
         // color-mix(in oklch, text-base 8%, transparent)
         inline_code_bg: t.alpha(text, 0.08),
-        selection: t.alpha(c("text-text-accent"), 0.3),
+        selection: t.alpha(text, if dark { 0.24 } else { 0.14 }),
         field_selection: rune::SelectionStyle::chromium(),
-        timeline_selection: if dark { t.alpha(c("blue-400"), 0.25) } else { t.alpha(c("blue-1100"), 0.1) },
+        timeline_selection: t.alpha(text, if dark { 0.22 } else { 0.14 }),
         cancelled: pick("state-fg-warning", "yellow-900"),
         avatar_fg: c("avatar-fg"),
         avatars: ["orange", "yellow", "cyan", "green", "red", "pink", "blue", "purple", "gray"].map(avatar),

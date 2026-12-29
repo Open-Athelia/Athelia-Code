@@ -45,13 +45,13 @@ impl Scheme {
 named_enum! {
     /// Where the tabs live (`settings.json`'s `"tabLayout"`).
     TabLayout {
-        /// "Top tabs": a strip in the titlebar. Desktop's default.
+        /// "Top tabs": a strip in the titlebar.
         Horizontal => "horizontal", "settings.general.row.interfaceMode.top",
-        /// "Side tabs": a list in the sidebar.
+        /// "Side tabs": a list in the sidebar. Athelia is chat-first, with a collapsible sidebar.
         Vertical => "vertical", "settings.general.row.interfaceMode.side",
         /// "Inbox": the sidebar sorts sessions by what needs you.
         Inbox => "inbox", "settings.general.row.interfaceMode.inbox",
-    } default Horizontal
+    } default Vertical
 }
 
 impl TabLayout {
@@ -283,8 +283,9 @@ const fn font(name: &'static str, family: &'static str) -> Font {
     Font { name, family }
 }
 
-/// The UI font row's choices, Desktop's default (Inter) first.
-pub const UI_FONTS: [Font; 4] = [
+/// The UI font row's choices, Athelia's default (Geist, with the bundled Inter fallback) first.
+pub const UI_FONTS: [Font; 5] = [
+    font("Geist", "Geist, Inter"),
     font("Inter", "Inter"),
     font("SF Pro", "System Font, Inter"),
     font("OpenMono", "OpenMono, Inter"),

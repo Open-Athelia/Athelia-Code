@@ -18,7 +18,8 @@ pub(super) fn field(s: &App, p: &Pal, selected: Option<&model::Project>, width: 
         .gap(8.0)
         .center_y()
         .radius(6.0)
-        .fill(if s.search.focused { p.layer2 } else { p.search_bg })
+        .fill(if s.search.focused { p.layer1 } else { p.layer1.alpha(0.72) })
+        .border(1.0, if s.search.focused { p.border } else { p.border_muted })
         .hover(p.layer2)
         .child(icon(&ic::MAGNIFYING_GLASS, 16.0).color(p.icon_muted))
         .child(
@@ -71,7 +72,7 @@ pub(super) fn field(s: &App, p: &Pal, selected: Option<&model::Project>, width: 
                 .child(icon(&ic::CLOSE, glyph).color(p.icon_muted)),
         );
     }
-    // searchScope: the project picker in the field (oute.tsx scoped).
+    // searchScope: the project picker in the field (route.tsx scoped).
     if scoped {
         if !s.search.text.is_empty() {
             field = field.child(el().key("scope-divider").mx(2.0).w(1.0).h(16.0).fill(p.border_muted).a11y_hidden());

@@ -13,8 +13,8 @@ use crate::TimelineHost;
 /// Toggles tool group `group_key` in `session` as a press on its header trigger does, walking
 /// trailing row heights lazily from the cached [`crate::timeline::Projection`] only when opening
 /// at the pinned end.
-pub fn press_group<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx, session: &str, group_key: &str) {
-    crate::disclosure::press_group_lazy(s, tx, Some(session), group_key, 0.0, |s, vh| {
+pub fn press_group<S: TimelineHost>(s: &mut S, tx: &mut rune::Tx, session: &str, group_key: &str, default_open: bool) {
+    crate::disclosure::press_group_lazy(s, tx, Some(session), group_key, 0.0, default_open, |s, vh| {
         if s.active_session_id() != Some(session) {
             return None;
         }

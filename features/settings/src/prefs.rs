@@ -213,22 +213,24 @@ choice! {
     /// keeping the variant preserves a saved `"projects"` value until the user picks a new option
     /// (its label, never offered, is Home's `home.projects`: official dropped the old one)
     /// while [`Organize::effective`] resolves it to Consolidated (local/dev) or Customize.
-    Organize { List => "list", "settings.experimental.sidebarOrganize.list", Projects => "projects", "home.projects", Customize => "customize", "settings.experimental.sidebarOrganize.customize", Recent => "recent", "settings.experimental.sidebarOrganize.recent", Consolidated => "consolidated", "settings.experimental.sidebarOrganize.consolidated" } default List
+    Organize { List => "list", "settings.experimental.sidebarOrganize.list", Projects => "projects", "home.projects", Customize => "customize", "settings.experimental.sidebarOrganize.customize", Recent => "recent", "settings.experimental.sidebarOrganize.recent", Consolidated => "consolidated", "settings.experimental.sidebarOrganize.consolidated" } default Recent
 }
 
 impl Organize {
-    /// What Settings offers (`sidebarOrganizeOptions`, `settings/model.tsx`): Recent and
-    /// Consolidated only in local and dev desktop builds (`recentSessionsAvailable`). A PR
-    /// build (channel `pr-<n>`) offers what a dev build does: it is an internal build of a
-    /// change on its way to `dev`, and it has to be able to show what that change does there.
-    /// Official has no such channel. This is Settings' own copy of the channel
-    /// (`SettingsConfig`); the updater and the app's folders read theirs and are not asked here.
+    /// What Settings offers (`sidebarOrganizeOptions`, `settings/model.tsx`): One list,
+    /// Customize and Athelia's chat-first Recent mode in every channel; Consolidated only in
+    /// local and dev desktop builds. A PR build (channel `pr-<n>`) offers what a dev build does:
+    /// it is an internal build of a change on its way to `dev`, and it has to be able to show
+    /// what that change does there. Official has no such channel. This is Settings' own copy of
+    /// the channel (`SettingsConfig`); the updater and the app's folders read theirs and are not
+    /// asked here.
     pub fn options() -> &'static [Organize] {
         let channel = crate::build_channel();
         if !cfg!(target_arch = "wasm32") && (matches!(channel, "local" | "dev") || channel.starts_with("pr-")) {
             &[Organize::List, Organize::Customize, Organize::Recent, Organize::Consolidated]
         } else {
-            &[Organize::List, Organize::Customize]
+            // Recent sessions are the chat-first default in Athelia and stay available in every channel.
+            &[Organize::List, Organize::Customize, Organize::Recent]
         }
     }
 

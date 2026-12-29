@@ -144,7 +144,12 @@ pub fn execute<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, after_changes
     let has_code = c.summary().input.has_code;
     let view_code = (has_code && *c.status != ToolStatus::Pending).then(|| view_code_button::<S>(p, cx.session, c.id).ml(4.0));
     let line = trigger(s, p, cx, c, d, t, Press::None, view_code);
-    let root = col().w_full().hover_group_focus().hover_motion(INSTANT, INSTANT).child(line);
+    // Inline transient preview: latest real output lines while running/lingering. Errors keep
+    // their dedicated error card/list instead of a duplicate snippet.
+    let prelude = (error.is_none() && !output_here && super::preview::visible(s, cx.session, c, cx.live))
+        .then(|| super::preview::view(s, p, cx.session, c, cx.live))
+        .flatten();
+    let root = col().w_full().hover_group_focus().hover_motion(INSTANT, INSTANT).child(line).children(prelude);
     if !opens {
         return root;
     }

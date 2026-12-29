@@ -35,12 +35,12 @@ pub(super) use peek_chrome::{sidebar_toggle, toggle_button};
 // none: the aside narrows to nothing and its tabs fly to the titlebar.
 
 /// Default, minimum and maximum widths (`shell.tsx`'s `tabsWidth` and its ResizeHandle).
-pub const SIDEBAR_W: f32 = 240.0;
-pub const SIDEBAR_MIN: f32 = 136.0;
-pub const SIDEBAR_MAX: f32 = 640.0;
+pub const SIDEBAR_W: f32 = 252.0;
+pub const SIDEBAR_MIN: f32 = 168.0;
+pub const SIDEBAR_MAX: f32 = 480.0;
 /// The sidebar's start and end padding (`--sidebar-inset-start`, `--sidebar-inset-end`).
-pub(super) const INSET_START: f32 = 11.0;
-pub(super) const INSET_END: f32 = 3.0;
+pub(super) const INSET_START: f32 = 10.0;
+pub(super) const INSET_END: f32 = 6.0;
 /// The sidebars' shared spring, "smooth" (`panel-motion.ts`).
 pub(super) const SIDEBAR_SPRING: Spring = Spring::new(0.3, 0.0);
 /// Under Reduce Motion a peek fades in place (`0.15s`).
@@ -52,14 +52,18 @@ pub(super) const FADE_FLOOR: f32 = 0.5;
 /// faint until hovered or pressed, their keys as keycap chips at the row's end on hover or
 /// keyboard focus (`titlebar.tsx` SidebarAction, `recently-closed-tabs-menu.tsx`).
 pub(super) fn action_row(p: &Pal, key: &str, glyph: &'static Icon, label: &str, keys: Vec<String>, pressed: bool) -> El {
-    let ink = if pressed { p.text } else { p.faint };
+    // Inverted selection: the active/primary row is ink on paper (light) or paper on graphite
+    // (dark), matching Athelia's console. Other rows stay quiet muted ink with a soft hover.
+    let selected = pressed || key == "new";
+    let ink = if selected { p.selection_ink() } else { p.muted };
+    let glyph_ink = if selected { p.selection_icon() } else { p.icon_muted };
     // `text-[13px] leading-[var(--line-height-compact)]` (no negative tracking), `min-w-0 truncate`.
-    let name = || text(label).font(TextStyle::new(13.0, 440.0).lh(16.0)).color(ink).group_color(p.text).truncate();
+    let name = || text(label).font(TextStyle::new(13.0, if selected { 530.0 } else { 440.0 }).lh(16.0)).color(ink).group_color(ink).truncate();
     let r = row()
         .key(key)
         .role("button")
         .label(label)
-        .h(28.0)
+        .h(30.0)
         .w_full()
         .px(8.0)
         .gap(8.0)
@@ -67,11 +71,11 @@ pub(super) fn action_row(p: &Pal, key: &str, glyph: &'static Icon, label: &str, 
         .radius(6.0)
         .focus_inset(p)
         .hover_group_focus()
-        .hover(if pressed { Color::TRANSPARENT } else { p.hover })
-        .press(if pressed { Color::TRANSPARENT } else { p.pressed })
+        .hover(if selected { Color::TRANSPARENT } else { p.hover })
+        .press(if selected { Color::TRANSPARENT } else { p.pressed })
         .hover_motion(INSTANT, INSTANT)
-        .child(icon(glyph, 16.0).color(ink).group_color(p.text));
-    let r = if pressed { r.fill(p.pressed) } else { r };
+        .child(icon(glyph, 15.0).color(glyph_ink).group_color(ink));
+    let r = if selected { r.fill(p.selection_fill()) } else { r };
     if keys.is_empty() {
         return r.child(name());
     }
@@ -163,6 +167,7 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
         .w(surface)
         .pin(Some(0.0), Some(row_h), None, Some(0.0))
         .fill(p.bg_deep)
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.border)
         .offset(x, 0.0)
         .offset_motion(slide)
         .motion_snaps()
@@ -213,7 +218,7 @@ pub(crate) fn sidebar(s: &App, p: &Pal) -> El {
 }
 
 /// How far the aside reaches past the sidebar into the gap before the panel (`--shell-inline-inset`).
-const GAP_ROOM: f32 = 8.0;
+const GAP_ROOM: f32 = 0.0;
 
 /// Per-window `Live` bindings for dragging the left sidebar divider via `El::live_width` +
 /// `Tx::live_only()` with zero `view()` calls or commits on steady 1 px drag frames.
@@ -368,9 +373,9 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .pt(top)
+        .pt(top + 2.0)
         .pl(INSET_START)
-        .pr(if peek_shown { INSET_END + GAP_ROOM } else { INSET_END })
+        .pr(INSET_END)
         .pb(10.0)
         // Shares the session header's 48px centre line with the traffic lights; drags the window.
         // A titlebar row above holds the toggle instead (`titlebar.tsx` on Windows).
@@ -384,6 +389,14 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
                 .gap(4.0)
                 .center_y()
                 .children(header_slots_iter.take().unwrap_or_default())
+        }))
+        .children(has_native_header.then(|| {
+            row().key("athelia-sidebar-brand").w_full().h(38.0).pl(6.0).gap(8.0).center_y().window_drag()
+                .child(super::athelia_design::brand(p, 19.0, 17.0, p.text))
+        }))
+        .children((!has_native_header).then(|| {
+            row().key("athelia-sidebar-brand").w_full().h(38.0).pl(6.0).gap(8.0).center_y()
+                .child(super::athelia_design::brand(p, 19.0, 17.0, p.text))
         }))
         .children(actions_el)
         .children({
@@ -493,11 +506,11 @@ fn actions(s: &App, p: &Pal, home: bool, automations_open: bool, settings_open: 
         out.push(account());
         out.push(settings());
     } else {
+        out.push(new());
         out.push(home_row());
         out.push(search());
         out.push(automations());
         out.push(account());
-        out.push(new());
     }
     out
 }

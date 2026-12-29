@@ -9,10 +9,10 @@ use opencode_i18n::t;
 use session_view::style::{DOT, Dot, status_dot};
 
 /// A collapsible section's title (`text-[12px] font-medium`) and a group's (`text-[13px]`, 440).
-const SECTION: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
+const SECTION: TextStyle = TextStyle::new(10.5, 580.0).lh(16.0).tracking(0.12);
 const GROUP: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
 /// The Sessions, Pinned and Recent headers (`text-[13px] leading-4 font-medium`).
-pub(super) const HEADER: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
+pub(super) const HEADER: TextStyle = TextStyle::new(10.5, 580.0).lh(16.0).tracking(0.12);
 /// A row's faint trailing label and a collapsed group's count (`text-[11px]`).
 const LABEL: TextStyle = TextStyle::new(11.0, 400.0).lh(16.0);
 /// A ghost-muted Button's label.
@@ -78,6 +78,9 @@ pub(super) fn session_row(s: &App, p: &Pal, key: String, r: SessionRow) -> El {
             Some(crate::TabStatus::Failed) if !active => Some(status_dot(p, Dot::Failed, DOT)),
             _ => None,
         };
+        // Invert selection only when no status glyph rides the row; semantic status marks keep
+        // their own ink on the quiet pressed wash instead of vanishing on an inverted fill.
+        let invert = highlighted && mark.is_none();
         let start = 32.0 + 14.0 * depth as f32;
         let title = crate::tabs::tab_title(&session.title);
         let open = id.to_owned();
@@ -104,19 +107,24 @@ pub(super) fn session_row(s: &App, p: &Pal, key: String, r: SessionRow) -> El {
             });
         // Rename from its menu opens the Rename dialog (`project-session-row.tsx:185-197`).
         let target = Target::on(server, id, Spot::Row);
-        row = row.child(text(title).key("title").font(UI_MED).color(if highlighted { p.text } else { p.faint }).grow(1.0).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto));
+        let title_ink = if invert { p.selection_ink() } else if highlighted { p.text } else { p.muted };
+        row = row.child(text(title).key("title").font(UI_MED).color(title_ink).grow(1.0).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto));
         if let Some(label) = label {
-            row = row.child(text(label).key("server").font(LABEL).color(p.faint).shrink().truncate());
+            let label_ink = if invert { p.selection_ink().alpha(0.68) } else { p.faint };
+            row = row.child(text(label).key("server").font(LABEL).color(label_ink).shrink().truncate());
         }
         if let Some(m) = mark {
             row = row.child(el().key("status").size(20.0, 20.0).center().child(m));
         }
         if open_tab {
-            row = row.child(el().key("open-tab").label(t!("sidebar.organize.openTab")).pin(Some(8.0), None, None, None).size(16.0, 16.0).center().child(el().size(4.0, 4.0).radius(2.0).fill(p.icon_faint)));
+            let dot_ink = if invert { p.selection_ink().alpha(0.72) } else { p.icon_faint };
+            row = row.child(el().key("open-tab").label(t!("sidebar.organize.openTab")).pin(Some(8.0), None, None, None).size(16.0, 16.0).center().child(el().size(4.0, 4.0).radius(2.0).fill(dot_ink)));
         } else if let Some(proj) = project {
             row = row.child(el().key("avatar").pin(Some(8.0), None, None, None).size(16.0, 16.0).center().child(crate::icons::badge(s, p, Some(proj), &proj.name)));
         }
-        if highlighted {
+        if invert {
+            row = row.fill(p.selection_fill());
+        } else if highlighted {
             row = row.fill(p.pressed);
         }
         row.on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| {
@@ -412,7 +420,10 @@ pub(super) fn recent_tab_row(
     };
     let lead = row().key("avatar").size(16.0, 16.0).center().a11y_hidden().child(avatar);
     let font = TextStyle { weight: UI_MED.weight, tracking: 0.0, ..UI };
-    let ink = if highlighted || editing { p.text } else { p.faint };
+    // Inverted selection for a picked row; rename editors and semantic status marks keep the
+    // quiet pressed wash and canvas ink they were designed for.
+    let invert = highlighted && !editing && row_data.mark.is_none();
+    let ink = if invert { p.selection_ink() } else if highlighted || editing { p.text } else { p.muted };
     let title_el = match row_data.editor {
         Some(field) => row().key("title").grow(1.0).shrink().min_w(0.0).mr(4.0).child(field),
         None if row_data.mark.is_some() => row()
@@ -446,12 +457,13 @@ pub(super) fn recent_tab_row(
         .focus_inset(p)
         .hover_group_focus()
         .hover_motion(INSTANT, INSTANT)
-        .fill(if highlighted || editing { p.pressed } else if row_data.marked { p.hover } else { Color::TRANSPARENT });
+        .fill(if invert { p.selection_fill() } else if highlighted || editing || row_data.marked { p.pressed } else { Color::TRANSPARENT });
     if !highlighted && !editing && !row_data.marked {
         r = r.hover(p.hover);
     }
     if let Some(sub) = row_data.subtitle {
-        let sub_el = text(sub).key("subtitle").font(UI).color(p.muted).truncate_fade_width(16.0 / UI.size).a11y_hidden();
+        let sub_ink = if invert { p.selection_ink().alpha(0.68) } else { p.muted };
+        let sub_el = text(sub).key("subtitle").font(UI).color(sub_ink).truncate_fade_width(16.0 / UI.size).a11y_hidden();
         let line1 = row().key("line1").w_full().gap(6.0).center_y().child(lead).child(title_el);
         let line2 = row().key("line2").w_full().pl(22.0).pr(if row_data.mark.is_some() { 24.0 } else { 0.0 }).child(sub_el);
         r = r.child(col().key("lines").grow(1.0).shrink().min_w(0.0).child(line1).child(line2));

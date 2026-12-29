@@ -12,7 +12,7 @@ use rune_theme_opencode::icons as ic;
 use opencode_ui::focus::FocusExt;
 use opencode_ui::tab::TabExt;
 use opencode_kit::model::{self, SessionInfo, Transcript};
-use crate::palette::{Elevate as _, Pal, pal};
+use crate::palette::{Pal, pal};
 use crate::{App, Route, TabStatus};
 use crate::pickers::Kind;
 
@@ -418,8 +418,8 @@ fn shell(s: &App, cx: &mut Cx<App>, zoom: f32) -> El {
     let sidebar_drag = *s.gestures.sidebar_drag;
     let sidebar_dragging = matches!(sidebar_drag, sidebar::Resize::Dragging(_));
     let side_tabs = s.shows_sidebar();
-    // A narrow window's panel runs edge to edge, 1 pt clear for its outline (`--shell-inline-inset`).
-    let inset = if s.narrow() { 1.0 } else { 8.0 };
+    // Chat-first flat shell: one continuous canvas with hairline rails, no floating card inset.
+    let inset = 0.0;
     let open = *s.sidebar_open && side_tabs;
     // The side region's width comes from the row's while it's open or sliding shut (it keeps the
     // last as the far end of a close's travel); shut, nothing reads it, so a resize runs no view.
@@ -468,7 +468,6 @@ fn shell(s: &App, cx: &mut Cx<App>, zoom: f32) -> El {
     // With a sidebar, a side region, a bottom pane, or a window edge slot out, the shell stays inside them.
     let bleed = cfg!(target_arch = "wasm32") && s.sidebar_shown_w() == 0.0 && win_w == 0.0 && dock.is_none() && !bottom.visible && !right.visible;
     let kb = opencode_ui::style::keyboard_inset();
-    let kb_resizes = opencode_ui::style::keyboard_resizes_viewport();
     let area = safe_area::Insets::new(session_view::style::safe_area(), cx.safe_area(), bleed, kb, zoom);
     let touch_bar = composer::touch::bar(s, p).map(|bar| {
         bar.pl(8.0 + area.inset_l).pr(8.0 + area.inset_r).min_h(57.0 + area.bar_inset_b).h(57.0 + area.bar_inset_b).pb(area.bar_inset_b)
@@ -494,14 +493,12 @@ fn shell(s: &App, cx: &mut Cx<App>, zoom: f32) -> El {
     // side insets the frame reaches the screen's edge and the page (`panel`) sits inside them.
     let surface = |frame: El| {
         let frame = frame.grow(1.0).shrink().min_w(0.0).min_h(0.0).ml(sb.panel_inset_x).mt(chrome().top()).mr(sb.panel_inset_x).mb(sb.panel_mb)
-            .fill(p.bg_base).elevate(p.raised);
-        let frame = if sb.narrow_bleed_x { frame.corners([10.0, 10.0, 0.0, 0.0]) } else { frame.radius(10.0) };
+            .fill(p.bg_base);
+        let frame = if sb.narrow_bleed_x { frame.corners([0.0, 0.0, 0.0, 0.0]) } else { frame.radius(0.0) };
         if switching { frame.motion(GLIDE).raise() } else { frame.motion(crate::panels::view::SIDE_SPRING).motion_snaps() }
     };
-    let top_r = if !s.narrow() && !s.settings_open() && session::pose::timeline_owns_pose(s).is_some() { 0.0 } else { 10.0 };
-    let bottom_switcher_shown = chrome().bottom && kb <= 0.0 && !kb_resizes;
-    let drop_bot_r = if sb.narrow_bleed_x { 0.0 } else { 10.0 };
-    let bot_r = if sb.narrow_bleed_x || (!bottom_switcher_shown && crate::surfaces::files::narrow_owns_pose(s)) { 0.0 } else { 10.0 };
+    let top_r = 0.0;
+    let bot_r = 0.0;
     // On wide desktop `Route::Session` with no bottom panel/dock or debug bar touching the outer
     // 10 pt bottom corners, the centered composer dock sits inset on `p.bg_base` inside `surface`'s
     // rounded frame; using axis-aligned `clip_soft(0.0)` avoids a full-panel rounded-clip render pass.
@@ -540,7 +537,7 @@ fn shell(s: &App, cx: &mut Cx<App>, zoom: f32) -> El {
             Route::Session { id, .. } => session_page(s, p, id),
             Route::Draft(_) => draft_region(s, p, panel_sz),
         } });
-    let drop_overlay = crate::dropzone::overlay(s, p, panel_sz).clip_corners([10.0, 10.0, drop_bot_r, drop_bot_r]);
+    let drop_overlay = crate::dropzone::overlay(s, p, panel_sz).clip_corners([0.0, 0.0, 0.0, 0.0]);
     let page = col()
         .key("panel")
         .role("main")

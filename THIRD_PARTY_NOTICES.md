@@ -11,6 +11,10 @@ Standalone license files also ship alongside the font assets in `apps/desktop/as
 - **Inter** (`https://github.com/rsms/inter`) — SIL Open Font License 1.1
   - `apps/desktop/assets/fonts/Inter-LICENSE.txt`
   - `Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)`
+- **Geist** (`https://github.com/vercel/geist-font`) — SIL Open Font License 1.1
+  - Athelia's default UI face (Inter remains the fallback).
+  - `apps/desktop/assets/fonts/Geist-LICENSE.txt`
+  - `Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font)`
 - **OpenMono** — SIL Open Font License 1.1
   - The code and terminal font. It is built on Iosevka.
   - `apps/desktop/assets/fonts/OpenMono-OFL.txt`

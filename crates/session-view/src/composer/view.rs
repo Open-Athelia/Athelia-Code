@@ -8,7 +8,7 @@ use super::{
     field_menu, ready, record_send_click, stop_from_click, stop_glyph_swap, stopping,
     submit_button, submit_ink,
 };
-use crate::palette::{Elevate as _, Pal};
+use crate::palette::Pal;
 use crate::user_parts::composer_pill_style;
 
 /// The room a scroll bar takes from layout where a scroll box reserves it (`scrollbar.css`).
@@ -47,7 +47,7 @@ fn apply_card_surface<S: ComposerHost>(s: &S, p: &Pal, box_el: El, has_face: boo
     } else {
         box_el
     };
-    underlay.fill(composer_fill(p)).border(1.0, p.border_muted).elevate(p.raised).clip_soft(0.0)
+    underlay.fill(composer_fill(p)).border(1.0, p.border).clip_soft(0.0)
 }
 
 /// Renders only an active request dock (question or permission) without the prompt composer,

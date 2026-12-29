@@ -88,27 +88,32 @@ pub fn group<S: TimelineHost>(
             },
         );
     }
-    if s.expanded().contains(key) || crate::disclosure::is_shutting(s, key) {
+    // Active tools open their group automatically so their inline previews are visible without
+    // a click; once every preview collapses the group returns to its compact truth label.
+    let default_open = super::preview_open_for_steps(s, session, steps, live);
+    let open = crate::disclosure::is_open(s, key, default_open);
+    let shutting = !open && crate::disclosure::is_shutting(s, key);
+    if open || shutting {
         let plan = Rc::new(GroupPlan::new(s, session, steps, Rc::new(crate::timeline::GroupLocs::new(at.to_vec())), live, extra_after, &[]));
-        return planned_group(s, p, session, key, &plan, turn, live, fade);
+        return planned_group(s, p, session, key, &plan, turn, live, fade, default_open);
     }
     let heading = Heading::new(steps, activity::activity_with(steps, s.full_codemode(session)));
-    draw_group(s, p, session, key, &heading, None, turn, live, fade)
+    draw_group(s, p, session, key, &heading, None, turn, live, fade, default_open)
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn planned_group<S: TimelineHost>(
-    s: &S, p: &Pal, session: &str, key: &str, plan: &Rc<GroupPlan>, turn: std::ops::Range<usize>, live: bool, fade: f32,
+    s: &S, p: &Pal, session: &str, key: &str, plan: &Rc<GroupPlan>, turn: std::ops::Range<usize>, live: bool, fade: f32, default_open: bool,
 ) -> El {
-    draw_group(s, p, session, key, &plan.heading, Some(plan), turn, live, fade)
+    draw_group(s, p, session, key, &plan.heading, Some(plan), turn, live, fade, default_open)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_group<S: TimelineHost>(
     s: &S, p: &Pal, session: &str, key: &str, heading: &Heading, plan: Option<&Rc<GroupPlan>>,
-    turn: std::ops::Range<usize>, live: bool, fade: f32,
+    turn: std::ops::Range<usize>, live: bool, fade: f32, default_open: bool,
 ) -> El {
-    let open = s.expanded().contains(key);
+    let open = crate::disclosure::is_open(s, key, default_open);
     // Shutting, the steps stay mounted below a header that has already folded to 28 pt, and the
     // row's clip folds them away; the rail stops taking presses so a click mid-fold never
     // re-opens the group (#460).
@@ -135,7 +140,7 @@ fn draw_group<S: TimelineHost>(
             let press_key = key.to_owned();
             let press_session = session.to_owned();
             move |s: &mut S, tx: &mut rune::Tx| {
-                super::heights::press_group(s, tx, &press_session, &press_key);
+                super::heights::press_group(s, tx, &press_session, &press_key, default_open);
             }
         });
     if (live || super::label_settle::is_settling(s, key)) && s.smooth_timeline() && !s.reduced_motion() {

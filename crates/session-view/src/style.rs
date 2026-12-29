@@ -139,22 +139,14 @@ pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, row_k
     let thinking_word = opencode_i18n::t!("ui.sessionTurn.status.thinking");
     let thought_word = opencode_i18n::t!("ui.message.thought");
     let title = if streaming { crate::working::shimmer(s, p, thinking_word, UI) } else { text(thought_word).font(UI).color(p.muted) };
-    // Extract the latest completed thought summary heading (`message-content.tsx:917`,
-    // `reasoningHeading`) while shut (`!open`): shown via `heading_row` in `p.muted` beside
-    // shimmering "Thinking" while streaming and kept under the same drum key beside "Thought"
-    // once settled (hidden when open so the trigger never repeats the bold heading in the body).
-    let raw_heading = parts.iter().rev().find_map(|part| part.body.heading());
-    let heading = (!open).then_some(raw_heading.as_deref()).flatten();
+    // Never surface private reasoning text in the collapsed row: the compact trigger carries only
+    // the neutral label and its measured duration. The full body remains an explicit user action.
     let settled_secs = (!streaming).then_some(secs).flatten().filter(|&n| n > 0);
     let duration = settled_secs.map(|n| crate::turns::elapsed(n * 1000));
-    let long_duration = settled_secs.is_some_and(|n| n >= 10);
-    let label = match (streaming, heading, duration.as_deref()) {
-        (true, Some(head), _) => format!("{thinking_word} {head}"),
-        (true, None, _) => thinking_word.to_string(),
-        (false, Some(head), Some(took)) => format!("{thought_word} {head} \u{00b7} {took}"),
-        (false, Some(head), None) => format!("{thought_word} {head}"),
-        (false, None, Some(took)) => format!("{thought_word} {took}"),
-        (false, None, None) => thought_word.to_string(),
+    let label = match (streaming, duration.as_deref()) {
+        (true, _) => thinking_word.to_string(),
+        (false, Some(took)) => format!("{thought_word} \u{00b7} {took}"),
+        (false, None) => thought_word.to_string(),
     };
     let tnum = UI.features("'tnum' 1");
     // Its words as official's trigger names itself from them, "Thought 4s": the texts below are
@@ -168,12 +160,9 @@ pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, row_k
         trigger = trigger.animate_layout().animated_changes().motion(opencode_ui::roll::SLIDE);
     }
     trigger = trigger.child(title.key(if streaming { "thinking" } else { "thought" }));
-    if raw_heading.is_some() || duration.is_some() {
-        let secondary = match (open, raw_heading.as_deref(), duration.as_deref()) {
-            (false, Some(head), Some(took)) if long_duration => format!("{head}\t\u{00b7} {took}"),
-            (false, Some(head), _) => head.to_owned(),
-            (false, None, Some(took)) if long_duration => format!("\t{took}"),
-            (true, _, Some(took)) => format!("\t{took}"),
+    if duration.is_some() {
+        let secondary = match (open, duration.as_deref()) {
+            (_, Some(took)) => format!("\t{took}"),
             _ => String::new(),
         };
         let sec_label = secondary.trim_start_matches('\t').replace('\t', " ");
@@ -224,7 +213,7 @@ pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, row_k
             // The triangle fades in under the pointer or keyboard focus (`collapsible.css:26-29`).
             .hover_motion(HOVER_FADE, HOVER_FADE)
             .on_press(crate::disclosure::set_in_row::<S>(key.to_owned(), default_open, fold_row.clone(), hold.clone(), hint))
-            .child(if open || hover_none() { a } else { a.group_opacity(0.0, 1.0) })
+            .child(a)
     } else {
         trigger.role("group")
     };

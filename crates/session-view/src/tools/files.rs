@@ -22,7 +22,7 @@ use rune_kit::diff::{FileDiff, parse};
 
 use crate::turn_diff::{TurnDiffFile, TurnDiffStatus};
 
-use super::{Call, Ctx, Display, Press, TEXT_CONTEXT, Trigger, still, sub_key, trigger};
+use super::{Call, Ctx, Display, Press, TEXT_CONTEXT, Trigger, preview, still, sub_key, trigger};
 use crate::TimelineHost;
 use crate::focus::FocusExt;
 use crate::palette::Pal;
@@ -543,6 +543,18 @@ fn file_item<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, group: &str, item: &Item,
         out = out.mt(-1.0); // motion-check: ok
     }
     out = out.child(header);
+    if !open {
+        let entries = &item.entries;
+        let active = entries
+            .iter()
+            .rev()
+            .find(|entry| preview::visible(s, cx.session, &entry.call, cx.live));
+        if let Some(entry) = active
+            && let Some(strip) = preview::view(s, p, cx.session, &entry.call, cx.live)
+        {
+            out = out.child(strip);
+        }
+    }
     if open {
         let corner = if shape.last && end { RADIUS } else { 0.0 };
         let inner = (corner - 1.0).max(0.0);

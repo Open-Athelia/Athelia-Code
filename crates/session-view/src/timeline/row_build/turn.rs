@@ -74,10 +74,17 @@ impl RowSpec {
         match &row.kind {
             TurnRowKind::Group { after_changes, group, fold } => {
                 let disclosure = self.disclosure();
-                let open = crate::disclosure::is_open(s, &disclosure, disclosure.starts_with("r-") && detail.expanded(Category::Thinking));
-                let shutting = !open && crate::disclosure::is_shutting(s, &disclosure);
                 let after = flat_exec && *after_changes;
                 let range = group.first().zip(group.last()).map_or(start..end, |(f, l)| start + f.entry as usize..start + l.entry as usize + 1);
+                let preview_open = if live || crate::tools::preview::any_visible() {
+                    steps_from_locs(group, &t.messages[start..range.end], script_diffs)
+                        .is_some_and(|steps| turns::preview_open_for_steps(s, &t.session, &steps, live))
+                } else {
+                    false
+                };
+                let default_open = (disclosure.starts_with("r-") && detail.expanded(Category::Thinking)) || preview_open;
+                let open = crate::disclosure::is_open(s, &disclosure, default_open);
+                let shutting = !open && crate::disclosure::is_shutting(s, &disclosure);
                 let mounted = open || shutting;
                 let resolve = || group_hash::plan::resolve(s, t, &self.key, start, group, live, after, mounted).map(|p| p.plan);
                 let plan = if mounted && fold.is_none() { resolve() } else { None };
@@ -113,7 +120,7 @@ impl RowSpec {
                         ((open || shutting).then_some((start, range.end)), group.is_empty().then_some(block), group.digest, hdr_stamp),
                         ([live, label_settling, open, shutting, after, settling_tail, ctx.springing], s.expanded().opening_tail_skip(&disclosure), s.expanded().opening_tail_until(&disclosure).map(f64::to_bits)),
                         [pt.to_bits(), fade.to_bits(), ctx.fold_bounce_bits],
-                        (open_aux.as_ref().map(|(_, stamp)| stamp), tile_ver),
+                        (open_aux.as_ref().map(|(_, stamp)| stamp), tile_ver, crate::tools::preview::generation()),
                     );
                     let ver_hash = stamp_cache::hash_content_ver(stamp_cache::TAG_GROUP, ver);
                     if let Some(w) = cache && !live && !label_settling && !settling_tail && !group.is_empty() && !(ctx.tiles() && disclosure.contains(":events:")) && open_aux.as_ref().is_none_or(|(d, _)| !d.skip_stamp_cache()) {
@@ -123,7 +130,7 @@ impl RowSpec {
                         // A closed row only looks for its old heading on an actual memo miss.
                         let plan = if !mounted && fold.is_none() { resolve() } else { plan };
                         if let Some(plan) = plan {
-                            return self.wrap(s, turns::planned_group(s, p, &t.session, &self.key, &plan, start..range.end, live, fade).pt(pt));
+                            return self.wrap(s, turns::planned_group(s, p, &t.session, &self.key, &plan, start..range.end, live, fade, default_open).pt(pt));
                         }
                         if !group.is_empty()
                             && let Some(steps) = special.or_else(|| steps_from_locs(group, &t.messages[start..range.end], script_diffs))
@@ -301,12 +308,20 @@ impl RowSpec {
         let flat_exec = script_diffs && !flatten_cm;
         match &row.kind {
             TurnRowKind::Group { after_changes, group, fold } => {
-                let mounted = s.expanded().contains(&self.key) || crate::disclosure::is_shutting(s, &self.key);
+                let preview_open = if live || crate::tools::preview::any_visible() {
+                    steps_through_last(t, start, group, script_diffs)
+                        .is_some_and(|(_, steps)| turns::preview_open_for_steps(s, &t.session, &steps, live))
+                } else {
+                    false
+                };
+                let default_open = (self.disclosure().starts_with("r-") && detail.expanded(Category::Thinking)) || preview_open;
+                let open = crate::disclosure::is_open(s, &self.key, default_open);
+                let mounted = open || crate::disclosure::is_shutting(s, &self.key);
                 if fold.is_none() && let Some(last) = group.last()
                     && let Some(prepared) = group_hash::plan::resolve(s, t, &self.key, start, group, live, flat_exec && *after_changes, mounted)
                 {
                     let span = start..start + last.entry as usize + 1;
-                    return self.wrap(s, turns::planned_group(s, p, &t.session, &self.key, &prepared.plan, span, live, fade).pt(pt));
+                    return self.wrap(s, turns::planned_group(s, p, &t.session, &self.key, &prepared.plan, span, live, fade, default_open).pt(pt));
                 }
                 if let Some((grp_end, steps)) = steps_through_last(t, start, group, script_diffs) {
                     let extra_after = extra_after_for(&steps, flat_exec && *after_changes);

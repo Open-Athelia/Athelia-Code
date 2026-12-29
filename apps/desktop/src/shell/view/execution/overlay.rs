@@ -102,10 +102,9 @@ pub(in crate::shell::view) fn overlay(s: &App, p: &Pal, session: &str) -> El {
             .py(10.0)
             .gap(12.0)
             .center_y()
-            .radius(12.0)
+            .radius(8.0)
             .fill(p.layer1)
             .border(1.0, p.border_muted)
-            .box_shadow(Pal::ring_out(p.ring))
             .child(glyph(view.state, 30.0, reduced, p))
             .child(
                 col()
@@ -147,10 +146,9 @@ pub(in crate::shell::view) fn overlay(s: &App, p: &Pal, session: &str) -> El {
             .py(6.0)
             .gap(10.0)
             .center_y()
-            .radius(10.0)
+            .radius(8.0)
             .fill(p.layer1)
             .border(1.0, p.border_muted)
-            .box_shadow(Pal::ring_out(p.ring))
             .child(glyph(view.state, 22.0, reduced, p))
             .child(
                 text(view.title.clone())

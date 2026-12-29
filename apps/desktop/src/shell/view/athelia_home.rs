@@ -8,59 +8,47 @@
 //! timeline, pickers and composer behaviour stay intact.
 
 use super::*;
+use super::athelia_design as design;
 use crate::pickers::menu::{CloseReason, EntryFocus, Gesture};
 use crate::pickers::{Kind, PickerHost as _};
 use opencode_i18n::t;
 
-/// Width shared by the composer, context row, starters and recent-session list.
-pub(super) const CONTENT_W: f32 = 860.0;
+/// Width shared by the composer, conversation, context row, starters and recent lists.
+pub(super) const CONTENT_W: f32 = 696.0;
 
-const BRAND: rune::TextStyle = rune::TextStyle::new(11.0, 560.0).lh(16.0).tracking(0.36);
-const HEADLINE: rune::TextStyle = rune::TextStyle::new(36.0, 500.0).lh(44.0).tracking(-0.8);
-const HEADLINE_NARROW: rune::TextStyle = rune::TextStyle::new(28.0, 500.0).lh(34.0).tracking(-0.5);
-const SUBLINE: rune::TextStyle = rune::TextStyle::new(15.0, 440.0).lh(22.0).tracking(-0.05);
-const SECTION: rune::TextStyle = rune::TextStyle::new(11.0, 560.0).lh(16.0).tracking(0.08);
-const CARD_TITLE: rune::TextStyle = rune::TextStyle::new(13.5, 530.0).lh(18.0).tracking(-0.05);
-const CARD_DESC: rune::TextStyle = rune::TextStyle::new(12.0, 440.0).lh(16.0).tracking(-0.01);
+const HEADLINE: rune::TextStyle = rune::TextStyle::new(27.0, 560.0).lh(34.0).tracking(-0.7);
+const HEADLINE_NARROW: rune::TextStyle = rune::TextStyle::new(23.0, 560.0).lh(29.0).tracking(-0.4);
+const SUBLINE: rune::TextStyle = rune::TextStyle::new(13.5, 440.0).lh(21.0).tracking(-0.02);
+const SECTION: rune::TextStyle = rune::TextStyle::new(10.5, 580.0).lh(16.0).tracking(0.11);
+const CARD_TITLE: rune::TextStyle = rune::TextStyle::new(13.0, 530.0).lh(18.0).tracking(-0.02);
+const CARD_DESC: rune::TextStyle = rune::TextStyle::new(12.0, 440.0).lh(16.0).tracking(-0.005);
 const SMALL: rune::TextStyle = rune::TextStyle::new(12.0, 440.0).lh(16.0);
 const SMALL_MED: rune::TextStyle = rune::TextStyle::new(12.0, 530.0).lh(16.0);
-const STRATEGY: rune::TextStyle = rune::TextStyle::new(12.0, 520.0).lh(16.0).tracking(-0.02);
+const STRATEGY: rune::TextStyle = rune::TextStyle::new(12.0, 500.0).lh(16.0).tracking(-0.01);
 
 const FAST_VARIANTS: [&str; 3] = ["minimal", "low", "fast"];
 const DEEP_VARIANTS: [&str; 4] = ["high", "xhigh", "max", "deep"];
 
-/// The typographic hero: small tracked wordmark, a single clear question and its promise.
+/// The typographic hero: Athelia's own mark and wordmark, a single quiet headline and its prompt.
 pub(super) fn hero(width: f32, p: &Pal) -> El {
-    let narrow = width > 0.0 && width < 640.0;
+    let narrow = width > 0.0 && width < 560.0;
     let title_font = if narrow { HEADLINE_NARROW } else { HEADLINE };
     col()
         .key("athelia-hero")
         .w_full()
         .items_center()
-        .gap(6.0)
-        .child(
-            row()
-                .key("athelia-brand")
-                .center_y()
-                .gap(9.0)
-                .child(
-                    el().key("athelia-brand-mark")
-                        .size(5.0, 5.0)
-                        .radius(1.5)
-                        .fill(p.accent),
-                )
-                .child(text("A T H E L I A").font(BRAND).color(p.accent)),
-        )
+        .gap(5.0)
+        .child(design::brand(p, 25.0, 21.0, design::primary(p)))
         .child(
             text(t!("rune.athelia.headline"))
                 .font(title_font)
-                .color(p.text)
+                .color(design::primary(p))
                 .align(rune::Align::Center),
         )
         .child(
             text(t!("rune.athelia.subline"))
                 .font(SUBLINE)
-                .color(p.muted)
+                .color(design::secondary(p))
                 .align(rune::Align::Center),
         )
 }
@@ -176,28 +164,21 @@ fn strategy_button(p: &Pal, strategy: Strategy, active: bool) -> El {
         .role("button")
         .label(label.clone())
         .focusable(true)
-        .h(28.0)
-        .px(11.0)
-        .gap(6.0)
+        .h(26.0)
+        .px(10.0)
         .center_y()
-        .radius(8.0)
+        .radius(design::RADIUS_SMALL)
         .focus_inset(p)
         .help(description)
         .child(
             text(label)
                 .font(if active { SMALL_MED } else { STRATEGY })
-                .color(if active { p.text } else { p.muted }),
+                .color(if active { design::selection_ink(p) } else { design::secondary(p) }),
         );
     if active {
-        button = button
-            .fill(p.layer2)
-            .border(1.0, p.accent.alpha(0.45))
-            .child(el().key("dot").size(4.0, 4.0).radius(2.0).fill(p.accent));
+        button = button.fill(design::selection_fill(p));
     } else {
-        button = button
-            .border(1.0, p.border_muted)
-            .hover(p.layer1)
-            .press(p.pressed);
+        button = button.hover(p.hover).press(p.pressed);
     }
     button.on_press(move |s: &mut App, tx: &mut Tx| apply_strategy(s, strategy, tx))
 }
@@ -227,18 +208,16 @@ pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
         segments = segments.child(
             row()
                 .key("athelia-strategy-default")
-                .h(28.0)
-                .px(11.0)
-                .gap(6.0)
+                .h(26.0)
+                .px(10.0)
                 .center_y()
-                .radius(8.0)
-                .fill(p.layer2)
-                .border(1.0, p.accent.alpha(0.45))
-                .child(el().size(4.0, 4.0).radius(2.0).fill(p.accent))
+                .radius(design::RADIUS_SMALL)
+                .fill(design::panel(p))
+                .border(1.0, design::hairline(p))
                 .child(
                     text(t!("rune.athelia.strategy.default"))
                         .font(SMALL_MED)
-                        .color(p.text),
+                        .color(design::primary(p)),
                 ),
         );
     }
@@ -261,7 +240,7 @@ pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
                 .child(
                     text(t!("rune.athelia.strategy.label"))
                         .font(SECTION)
-                        .color(p.muted),
+                        .color(design::secondary(p)),
                 )
                 // The native effort picker popup anchors to the element keyed `effort`; the
                 // homepage hides the toolbar's effort trigger, so the strategy segments carry
@@ -272,7 +251,7 @@ pub(super) fn strategy(s: &App, p: &Pal, show_hint: bool) -> El {
         control = control.child(
             text(description)
                 .font(CARD_DESC)
-                .color(p.muted)
+                .color(design::secondary(p))
                 .align(rune::Align::Center),
         );
     }
@@ -304,19 +283,18 @@ fn action_card(
         .label(label)
         .focusable(true)
         .w(width)
-        .h(56.0)
-        .px(12.0)
+        .h(48.0)
+        .px(10.0)
         .gap(9.0)
         .center_y()
-        .radius(9.0)
-        .fill(p.layer1.alpha(0.72))
-        .border(1.0, p.border_muted)
-        .hover(p.layer2)
+        .radius(design::RADIUS_CONTROL)
+        .fill(rune::Color::TRANSPARENT)
+        .hover(p.hover)
         .press(p.pressed)
         .focus_inset(p)
         .help(title.clone())
         .on_press(move |s: &mut App, tx: &mut Tx| prefill(s, tx, prompt))
-        .child(icon(glyph, 16.0).color(p.accent).shrink())
+        .child(icon(glyph, 15.0).color(design::secondary(p)).shrink())
         .child(
             col()
                 .key("copy")
@@ -324,8 +302,8 @@ fn action_card(
                 .shrink()
                 .min_w(0.0)
                 .gap(1.0)
-                .child(text(title).font(CARD_TITLE).color(p.text).truncate())
-                .child(text(description).font(CARD_DESC).color(p.muted).truncate()),
+                .child(text(title).font(CARD_TITLE).color(design::primary(p)).truncate())
+                .child(text(description).font(CARD_DESC).color(design::secondary(p)).truncate()),
         )
 }
 
@@ -335,7 +313,7 @@ fn action_row(
     items: &[(&'static str, String, String, &'static Icon, &'static str)],
     index: usize,
 ) -> El {
-    let gap = 8.0;
+    let gap = 4.0;
     let card_w = ((width - gap * (items.len().saturating_sub(1) as f32))
         / items.len().max(1) as f32)
         .max(120.0);
@@ -395,7 +373,7 @@ pub(super) fn actions(p: &Pal, width: f32) -> El {
         .key("athelia-actions")
         .w_full()
         .max_w(CONTENT_W)
-        .gap(8.0);
+        .gap(2.0);
     for (index, chunk) in items.chunks(cols).enumerate() {
         grid = grid.child(action_row(p, width.min(CONTENT_W), chunk, index));
     }
@@ -409,20 +387,20 @@ fn open_project_action(p: &Pal) -> El {
         .role("button")
         .label(label.clone())
         .focusable(true)
-        .h(22.0)
-        .px(7.0)
+        .h(24.0)
+        .px(6.0)
         .gap(4.0)
         .center_y()
-        .radius(6.0)
+        .radius(design::RADIUS_SMALL)
         .focus_inset(p)
-        .hover(p.layer1)
+        .hover(p.hover)
         .press(p.pressed)
         .on_press(|s: &mut App, tx: &mut Tx| {
             tx.instant();
             s.open_project_dialog(tx);
         })
         .child(icon(&ic::FOLDER_ADD_LEFT, 14.0).color(p.icon_muted))
-        .child(text(label).font(SMALL_MED).color(p.muted))
+        .child(text(label).font(SMALL_MED).color(design::secondary(p)))
 }
 
 fn project_row(s: &App, p: &Pal, project: &opencode_kit::model::Project, current: bool) -> El {
@@ -444,25 +422,13 @@ fn project_row(s: &App, p: &Pal, project: &opencode_kit::model::Project, current
         .label(label)
         .focusable(true)
         .w_full()
-        .h(40.0)
-        .px(12.0)
+        .h(36.0)
+        .px(10.0)
         .gap(9.0)
         .center_y()
-        .radius(9.0)
-        .fill(if current {
-            p.accent.alpha(if p.dark { 0.10 } else { 0.07 })
-        } else {
-            p.layer1.alpha(0.72)
-        })
-        .border(
-            1.0,
-            if current {
-                p.accent.alpha(0.42)
-            } else {
-                p.border_muted
-            },
-        )
-        .hover(p.layer2)
+        .radius(design::RADIUS_CONTROL)
+        .fill(if current { p.layer2 } else { rune::Color::TRANSPARENT })
+        .hover(p.hover)
         .press(p.pressed)
         .focus_inset(p)
         .help(help)
@@ -471,7 +437,7 @@ fn project_row(s: &App, p: &Pal, project: &opencode_kit::model::Project, current
         .child(
             text(name)
                 .font(UI_MED)
-                .color(p.text)
+                .color(design::primary(p))
                 .truncate()
                 .dir(rune::Direction::Auto)
                 .grow(1.0)
@@ -481,9 +447,9 @@ fn project_row(s: &App, p: &Pal, project: &opencode_kit::model::Project, current
     if current {
         row_el = row_el.child(
             el().key("current-dot")
-                .size(5.0, 5.0)
-                .radius(2.5)
-                .fill(p.accent)
+                .size(4.0, 4.0)
+                .radius(2.0)
+                .fill(design::primary(p))
                 .a11y_hidden(),
         );
     }
@@ -511,7 +477,7 @@ pub(super) fn projects(s: &App, p: &Pal) -> El {
                 .w_full()
                 .center_y()
                 .justify_between()
-                .child(text(t!("home.projects")).font(SECTION).color(p.muted))
+                .child(text(t!("home.projects")).font(SECTION).color(design::secondary(p)))
                 .child(open_project_action(p)),
         );
     for project in used {
@@ -541,14 +507,13 @@ fn recent_row(s: &App, p: &Pal, ses: &SessionInfo) -> El {
         .label(label)
         .focusable(true)
         .w_full()
-        .h(40.0)
-        .px(12.0)
+        .h(38.0)
+        .px(10.0)
         .gap(9.0)
         .center_y()
-        .radius(9.0)
-        .fill(p.layer1.alpha(0.72))
-        .border(1.0, p.border_muted)
-        .hover(p.layer2)
+        .radius(design::RADIUS_CONTROL)
+        .fill(rune::Color::TRANSPARENT)
+        .hover(p.hover)
         .press(p.pressed)
         .focus_inset(p)
         .on_press(move |s: &mut App, tx: &mut Tx| s.open(&id, tx))
@@ -563,19 +528,19 @@ fn recent_row(s: &App, p: &Pal, ses: &SessionInfo) -> El {
                 .child(
                     text(title)
                         .font(UI_MED)
-                        .color(p.text)
+                        .color(design::primary(p))
                         .truncate()
                         .dir(rune::Direction::Auto),
                 )
                 .child(
                     text(project_name)
                         .font(SMALL)
-                        .color(p.muted)
+                        .color(design::secondary(p))
                         .truncate()
                         .dir(rune::Direction::Auto),
                 ),
         )
-        .child(text(when).font(SMALL).color(p.muted).shrink())
+        .child(text(when).font(SMALL).color(design::tertiary(p)).shrink())
 }
 
 /// "Continue working": resume one of the three most recent genuine sessions, or show the empty
@@ -597,7 +562,7 @@ pub(super) fn recent(s: &App, p: &Pal) -> Option<El> {
                     .child(
                         text(t!("rune.athelia.noSessions"))
                             .font(SMALL)
-                            .color(p.muted)
+                            .color(design::secondary(p))
                             .wrap(),
                     ),
             ),
@@ -608,19 +573,19 @@ pub(super) fn recent(s: &App, p: &Pal) -> Option<El> {
         .role("button")
         .label_static(t!("rune.athelia.allSessions"))
         .focusable(true)
-        .h(22.0)
-        .px(7.0)
+        .h(24.0)
+        .px(6.0)
         .gap(4.0)
         .center_y()
-        .radius(6.0)
+        .radius(design::RADIUS_SMALL)
         .focus_inset(p)
-        .hover(p.layer1)
+        .hover(p.hover)
         .press(p.pressed)
         .on_press(|s: &mut App, tx: &mut Tx| s.go_home(tx))
         .child(
             text(t!("rune.athelia.allSessions"))
                 .font(SMALL_MED)
-                .color(p.muted),
+                .color(design::secondary(p)),
         )
         .child(icon(&ic::CHEVRON_RIGHT, 14.0).color(p.icon_muted));
     let mut section = col()
@@ -637,7 +602,7 @@ pub(super) fn recent(s: &App, p: &Pal) -> Option<El> {
                 .child(
                     text(t!("rune.athelia.continue"))
                         .font(SECTION)
-                        .color(p.muted),
+                        .color(design::secondary(p)),
                 )
                 .child(all),
         );

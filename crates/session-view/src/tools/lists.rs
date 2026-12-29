@@ -3,7 +3,7 @@
 
 use rune::{El, Span, Tx, col, el, icon, row, text};
 
-use super::{Call, Ctx, Display, Press, Trigger, body, busy, directory, disclosure, file_name, output, still, sub_key, trigger};
+use super::{Call, Ctx, Display, Press, Trigger, body, busy, directory, disclosure, disclosure_with, file_name, output, preview, still, sub_key, trigger};
 use crate::TimelineHost;
 use crate::focus::FocusExt;
 use crate::palette::Pal;
@@ -43,10 +43,10 @@ pub fn column_min<S: TimelineHost>(s: &S, session: &str, cap: f32) -> f32 {
 }
 
 /// A read that doesn't share a line with others (an image, a failed one, or one that loaded
-/// instructions): "Read", the file's name and its `offset=`/`limit=`; "Loaded …" under it for
-/// the instructions it loaded. An image it returned shows under the group.
+/// instructions): "Read", the file's name and its `offset=`/`limit=`; active reads show a
+/// transient real result snippet directly beneath the line, and the row reopens on demand.
 pub fn read<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
+    let (d, auto) = Display::inline_preview(s, cx, c, true);
     let sum = c.summary();
     let t = Trigger {
         title: opencode_i18n::t!("ui.tool.read").into(),
@@ -54,7 +54,9 @@ pub fn read<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         args: read_args_summary(sum),
         ..Default::default()
     };
-    let mut out = still(trigger(s, p, cx, c, d, t, Press::None, None));
+    let press = Press::ToggleDefault(super::key(c.id), auto);
+    let line = trigger(s, p, cx, c, d, t, press, None);
+    let mut out = disclosure(s, line, d, || preview::view(s, p, cx.session, c, cx.live).unwrap_or_else(|| col()));
     if *c.status == opencode_kit::model::ToolStatus::Completed && !sum.loaded().is_empty() {
         let loaded: Vec<&str> = sum.loaded().iter().map(|x| super::session_relative(s, cx.session, x)).collect();
         out = out.child(loaded_item(s, p, opencode_i18n::t!("ui.tool.loaded"), &[(loaded.join(", "), false)], None).w_full());
@@ -66,6 +68,9 @@ pub fn read<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
 /// press wraps whole when it doesn't fit (`CurrentReadToolGroup`).
 pub fn read_group<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[Call]) -> El {
     let Some(first) = calls.first() else { return col() };
+    if calls.iter().any(|c| preview::visible(s, cx.session, c, cx.live) || crate::disclosure::is_open(s, &super::key(c.id), false)) {
+        return col().key(format!("reads-{}", first.id)).w_full().children(calls.iter().map(|c| read(s, p, cx, c)));
+    }
     let mut list = String::new();
     let mut args: Vec<Span> = Vec::new();
     for (n, c) in calls.iter().enumerate() {
@@ -147,9 +152,9 @@ pub(super) fn read_args_summary(sum: &opencode_kit::model::ToolSummary) -> Vec<S
 /// found. Desktop's grouped row is a trigger alone; this one opens to what the search returned,
 /// as Desktop's separate-mode renderer does, an intentional Rune design.
 pub fn search<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    // A search shows what was searched and how many matches it found, never the raw list it
-    // returned, so it has nothing to open (`timeline-next/tools/explore.tsx`, `SearchItem`).
-    let d = Display::of(s, cx, c, false);
+    // Search rows show the real path/pattern and a transient bounded snippet of real matches
+    // while active/lingering; the row reopens on demand to revisit that result.
+    let (d, auto) = Display::inline_preview(s, cx, c, true);
     let sum = c.summary();
     let (title, count) = match c.name {
         "list" => (opencode_i18n::t!("ui.tool.list"), None),
@@ -166,15 +171,17 @@ pub fn search<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let tag = count.filter(|n| *n > 0).map(|n| (opencode_i18n::plural!("ui.messagePart.context.matchCount", n), false));
     let searched = sum.input.path().or_else(|| s.session_directory(cx.session)).unwrap_or("/");
     let t = Trigger { title: title.into(), subtitle: directory(s, cx.session, searched), args, tag, ..Default::default() };
-    still(trigger(s, p, cx, c, d, t, Press::None, None))
+    let line = trigger(s, p, cx, c, d, t, Press::ToggleDefault(super::key(c.id), auto), None);
+    disclosure(s, line, d, || preview::view(s, p, cx.session, c, cx.live).unwrap_or_else(|| col()))
 }
 
 /// A web fetch: "Webfetch" and its URL, a link that opens in the browser. It has nothing to open.
 pub fn webfetch<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
+    let (d, auto) = Display::inline_preview(s, cx, c, true);
     let url = c.summary().input.url().filter(|u| !u.is_empty()).filter(|_| d.phase != super::Phase::Pending);
     let t = Trigger { title: opencode_i18n::t!("ui.tool.fetch").into(), link: url.map(|u| webfetch_link::<S>(p, u).key("subtitle")), ..Default::default() };
-    still(trigger(s, p, cx, c, d, t, Press::None, None))
+    let line = trigger(s, p, cx, c, d, t, Press::ToggleDefault(super::key(c.id), auto), None);
+    disclosure(s, line, d, || preview::view(s, p, cx.session, c, cx.live).unwrap_or_else(|| col()))
 }
 
 /// `.webfetch-link` in New timeline (`timeline-next.css:195-210`): `text-base` ink with a faint
@@ -237,11 +244,13 @@ pub fn websearch<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     // recognised on mounted lines only. Never scan or allocate their URLs in a shut row.
     let large = out_len > 8192;
     let opens = !busy(c.status, cx.live) && (large || super::websearch_has_urls(c));
+    let auto = preview::visible(s, cx.session, c, cx.live);
     let d = Display::of(s, cx, c, opens);
     // Named by what it did rather than the provider (`WebSearchTool`).
     let t = Trigger { title: opencode_i18n::t!("ui.tool.searchWeb").into(), subtitle: c.summary().query().map(str::to_owned), ..Default::default() };
     let press = if opens { Press::Toggle(super::key(c.id)) } else { Press::None };
-    disclosure(s, trigger(s, p, cx, c, d, t, press, None), d, || {
+    let prelude = if !d.open() && auto { preview::view(s, p, cx.session, c, cx.live) } else { None };
+    disclosure_with(s, trigger(s, p, cx, c, d, t, press, None), prelude, d, || {
         let out = output(c);
         if large {
             return body(super::console::capped(super::console::output_view::<S>(p,cx.session,c.id,&out,true)),true,4.0);
@@ -293,8 +302,22 @@ fn shared_execute_code_action<S: TimelineHost>(s: &S, p: &Pal, session: &str, ca
         .flatten()
 }
 
+fn skill_row<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
+    let (d, auto) = Display::inline_preview(s, cx, c, true);
+    let t = Trigger {
+        title: opencode_i18n::t!("ui.tool.skill").into(),
+        subtitle: skill_name(c).map(str::to_owned),
+        ..Default::default()
+    };
+    let line = trigger(s, p, cx, c, d, t, Press::ToggleDefault(super::key(c.id), auto), None);
+    disclosure(s, line, d, || preview::view(s, p, cx.session, c, cx.live).unwrap_or_else(|| col()))
+}
+
 pub fn skill_group<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[Call]) -> El {
     let Some(first) = calls.first() else { return col() };
+    if calls.iter().any(|c| preview::visible(s, cx.session, c, cx.live) || crate::disclosure::is_open(s, &super::key(c.id), false)) {
+        return col().key(format!("skills-{}", first.id)).w_full().children(calls.iter().map(|c| skill_row(s, p, cx, c)));
+    }
     let code_act = shared_execute_code_action(s, p, cx.session, calls);
     let names: Vec<(String, bool)> = calls.iter().filter_map(|c| skill_name(c).map(|n| (n.to_owned(), busy(c.status, cx.live)))).collect();
     if names.is_empty() {
@@ -365,7 +388,7 @@ pub(super) fn loaded_item<S: TimelineHost>(s: &S, p: &Pal, label: &str, values: 
 /// Any other tool, an MCP server's: "Called `tool`", the first of its description, query, URL,
 /// path, pattern or name, and up to three more of its plain inputs.
 pub fn generic<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
+    let (d, auto) = Display::inline_preview(s, cx, c, true);
     let sum = c.summary();
     let subtitle = sum.generic_subtitle().map(str::to_owned);
     let args = sum
@@ -374,5 +397,6 @@ pub fn generic<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         .map(|ci| ci.generic_args.iter().map(ToString::to_string).collect())
         .unwrap_or_default();
     let t = Trigger { title: opencode_i18n::t!("ui.basicTool.called", tool = c.name).into(), subtitle, args, ..Default::default() };
-    still(trigger(s, p, cx, c, d, t, Press::None, None))
+    let line = trigger(s, p, cx, c, d, t, Press::ToggleDefault(super::key(c.id), auto), None);
+    disclosure(s, line, d, || preview::view(s, p, cx.session, c, cx.live).unwrap_or_else(|| col()))
 }

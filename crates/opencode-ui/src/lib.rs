@@ -20,6 +20,7 @@ pub mod model_paint;
 pub mod odometer;
 pub mod one_line;
 pub mod palette;
+mod palette_roles;
 pub mod panel_chrome;
 pub mod popover;
 pub mod popup;

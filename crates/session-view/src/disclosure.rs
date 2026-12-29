@@ -393,11 +393,15 @@ fn apply_effects<S: TimelineHost>(s: &mut S, mut tx: Option<&mut Tx>, now: Optio
     }
 }
 
-/// Opens `key` if the reader hadn't, else lets it follow its default (shut); true when it is now open.
 pub fn toggle_expanded<S: TimelineHost>(s: &mut S, key: &str) -> bool {
-    let opening = !s.expanded().contains(key);
+    toggle_expanded_default(s, key, false)
+}
+
+fn toggle_expanded_default<S: TimelineHost>(s: &mut S, key: &str, default_open: bool) -> bool {
+    let opening = !is_open(s, key, default_open);
+    let event = if opening { Event::Open } else if default_open { Event::Shut { default_open: true } } else { Event::Forget };
     let sid = s.active_session_id().map(str::to_owned);
-    let fx = s.expanded_mut().step_for(sid.as_deref(), key, if opening { Event::Open } else { Event::Forget });
+    let fx = s.expanded_mut().step_for(sid.as_deref(), key, event);
     apply_effects(s, None, None, fx);
     s.expanded().set_fold_mask(key, !opening, false);
     opening
@@ -691,24 +695,31 @@ fn fold_to<S: TimelineHost>(s: &mut S, key: &str, opening: bool, default_open: b
 /// Flips fold `key`, a timeline row that folds on its own spring (`RowSpec::wrap`); true when it
 /// is now open. Shutting keeps what showed mounted until `poll` drops it (#460).
 pub fn flip_fold<S: TimelineHost>(s: &mut S, key: &str) -> bool {
-    let opening = !s.expanded().contains(key);
-    fold_to(s, key, opening, false)
+    flip_fold_default(s, key, false)
+}
+
+fn flip_fold_default<S: TimelineHost>(s: &mut S, key: &str, default_open: bool) -> bool {
+    let opening = !is_open(s, key, default_open);
+    fold_to(s, key, opening, default_open)
 }
 
 /// Flips `key` on the fold's spring unless reduced motion / Instant is set, or closing a
 /// non-sticky fold at the pinned end exceeds `End sweep cap`. Sticky-header folds hold `header`
 /// so Rune cuts offscreen height above the stuck header and glides only what shows shut.
 pub fn press_fold<S: TimelineHost>(s: &mut S, tx: &mut Tx, key: &str, row: &str, header: &str, hint: f32) -> bool {
-    let open = s.expanded().contains(key);
-    let staged_tail = open && s.expanded().opening_tail_skip(key).is_some_and(|skip| skip > 0);
-    let held = !staged_tail && sticky_header_stuck(s, row, header);
+    press_fold_default(s, tx, key, false, row, header, hint)
+}
+
+fn press_fold_default<S: TimelineHost>(s: &mut S, tx: &mut Tx, key: &str, default_open: bool, row: &str, header: &str, hint: f32) -> bool {
+    let (open, staged_tail) = (is_open(s, key, default_open), s.expanded().opening_tail_skip(key).is_some_and(|skip| skip > 0));
+    let held = !(open && staged_tail) && sticky_header_stuck(s, row, header);
     if springing(s) && !(open && !held && !staged_tail && sweeps_end(s, row, hint)) {
-        let opening = flip_fold(s, key);
+        let opening = flip_fold_default(s, key, default_open);
         anchor_fold(s, tx, opening, row, header, held);
         opening
     } else {
         tx.instant();
-        let opening = toggle_expanded(s, key);
+        let opening = toggle_expanded_default(s, key, default_open);
         anchor(s, tx, opening, row, header);
         opening
     }
@@ -728,10 +739,8 @@ pub fn toggle_group_with<S: TimelineHost>(key: String, hint: f32) -> impl Fn(&mu
 
 /// Opens or shuts a virtualized tool group on the fold spring, evaluating `tail_range(s, vh)`
 /// lazily inside the press only when opening a closed, non-shutting group at the pinned end.
-pub(crate) fn press_group_lazy<S: TimelineHost>(
-    s: &mut S, tx: &mut Tx, session: Option<&str>, key: &str, hint: f32, tail_range: impl FnOnce(&S, f32) -> Option<(usize, usize)>,
-) {
-    let open = s.expanded().contains(key);
+pub(crate) fn press_group_lazy<S: TimelineHost>(s: &mut S, tx: &mut Tx, session: Option<&str>, key: &str, hint: f32, default_open: bool, tail_range: impl FnOnce(&S, f32) -> Option<(usize, usize)>) {
+    let open = is_open(s, key, default_open);
     if springing(s) && !open {
         let range = if is_shutting(s, key) {
             s.expanded().opening_tail_range(key)
@@ -749,13 +758,13 @@ pub(crate) fn press_group_lazy<S: TimelineHost>(
             return;
         }
     }
-    press_fold(s, tx, key, key, &format!("{key}/trigger"), hint);
+    press_fold_default(s, tx, key, default_open, key, &format!("{key}/trigger"), hint);
 }
 
 /// [`toggle_group_with`] for a virtualized tool group of `rows` planned items.
 pub fn toggle_group_rows<S: TimelineHost>(key: String, hint: f32, rows: usize) -> impl Fn(&mut S, &mut Tx) + 'static {
     move |s: &mut S, tx: &mut Tx| {
-        press_group_lazy(s, tx, None, &key, hint, |_, vh| tail_skip_by(vh, rows, |_| TAIL_ROW_H).map(|skip| (skip, rows)));
+        press_group_lazy(s, tx, None, &key, hint, false, |_, vh| tail_skip_by(vh, rows, |_| TAIL_ROW_H).map(|skip| (skip, rows)));
     }
 }
 
@@ -772,11 +781,9 @@ pub fn collapse_group<S: TimelineHost>(key: String) -> impl Fn(&mut S, &mut Tx) 
 /// Drops the bodies of folds that have finished shutting, settles staged tall-group opens once
 /// their trailing page finishes rising, and reconciles the keyed timer wake in O(1).
 pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
+    let preview_changed = crate::tools::preview::poll(now, tx);
     let expanded = s.expanded();
-    let Some(due) = expanded.next_due() else {
-        expanded.3.sync_wake(Some(now), None, tx);
-        return false;
-    };
+    let Some(due) = expanded.next_due() else { expanded.3.sync_wake(Some(now), None, tx); return preview_changed };
     // drawn_rect_into follows springs every frame. on_drawn_layout only
     // reports once they rest, which is too late to brake at the sticky line.
     for (key, d) in &expanded.0 {
@@ -784,10 +791,7 @@ pub fn poll<S: TimelineHost>(s: &mut S, now: f64, tx: &mut Tx) -> bool {
             m.sample_group_trigger(key);
         }
     }
-    if now + 1e-9 < due {
-        expanded.3.sync_wake(Some(now), Some(due), tx);
-        return false;
-    }
+    if now + 1e-9 < due { expanded.3.sync_wake(Some(now), Some(due), tx); return preview_changed; }
     let effects = s.expanded_mut().step("", Event::Tick { now });
     apply_effects(s, Some(tx), Some(now), effects);
     s.expanded().sync_wake(Some(now), tx);

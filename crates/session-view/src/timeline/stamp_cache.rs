@@ -468,11 +468,11 @@ pub(super) fn spec_sig<S: TimelineHost>(
             match &row.kind {
                 TurnRowKind::Group { after_changes, group, .. } if !group.is_empty() && !(ctx.tiles() && r.disclosure().contains(":events:")) => {
                     let disc = r.disclosure();
-                    if s.expanded().is_settling_tail(&disc) { return None; }
+                    if s.expanded().is_settling_tail(&disc) || crate::tools::preview::any_visible() { return None; }
                     let open = crate::disclosure::is_open(s, &disc, disc.starts_with("r-") && ctx.detail.expanded(crate::detail::Category::Thinking));
                     let shutting = !open && crate::disclosure::is_shutting(s, &disc);
                     let hdr_stamp = s.ends().recall.marks(&t.session).group_header_stamp(&disc, open || shutting);
-                    (TAG_GROUP, *start, pt.to_bits(), *after_changes, group.digest, &disc, [open, shutting], hdr_stamp, s.expanded().opening_tail_skip(&disc), s.expanded().opening_tail_until(&disc).map(f64::to_bits)).hash(&mut h);
+                    (TAG_GROUP, *start, pt.to_bits(), *after_changes, group.digest, &disc, [open, shutting], hdr_stamp, s.expanded().opening_tail_skip(&disc), s.expanded().opening_tail_until(&disc).map(f64::to_bits), crate::tools::preview::generation()).hash(&mut h);
                 }
                 TurnRowKind::Thought { thinking, group } if !group.is_empty() => {
                     let default_open = ctx.detail.expanded(crate::detail::Category::Thinking);

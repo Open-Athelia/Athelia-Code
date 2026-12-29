@@ -302,8 +302,9 @@ pub(crate) fn init_features() {
     });
 }
 
-/// The app's fonts (`packages/app/src/index.css`, `opencode#64797`): Inter (variable) for UI,
-/// and OpenMono Regular (weights below 600), Bold (600 and up), and Italic eagerly at launch;
+/// The app's fonts (`packages/app/src/index.css`, `opencode#64797`): Geist (variable WOFF2,
+/// Athelia's default UI face) with Inter (variable) fallback for UI, and OpenMono Regular
+/// (weights below 600), Bold (600 and up), and Italic eagerly at launch;
 /// Nerd Fonts icons (`OpenMono-Icons.ttf`, 2.03 MiB) defer via `App::lazy_pua_fonts` until a PUA
 /// glyph is shaped; optional raw OTF `CommitMono` cuts (1.05 MiB) register on demand via
 /// zero-copy `Tx::add_static_font` only when selected. Packaged macOS builds (`bundle_assets`)
@@ -349,7 +350,7 @@ macro_rules! define_fonts {
     };
 }
 define_fonts!(
-    eager: ["InterVariable.ttf", "OpenMono-Regular.ttf", "OpenMono-Bold.ttf"],
+    eager: ["GeistVariable.woff2", "InterVariable.ttf", "OpenMono-Regular.ttf", "OpenMono-Bold.ttf"],
     eager_web: ["InterVariable.woff2", "OpenMono-Regular.woff2", "OpenMono-Bold.woff2"],
     italic: ["OpenMono-Italic.ttf"],
     italic_web: ["OpenMono-Italic.woff2"],

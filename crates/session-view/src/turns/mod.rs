@@ -183,6 +183,15 @@ pub enum Block<'a> {
     Calls { key: String, kind: Calls, steps: Vec<Step<'a>>, at: Vec<Loc> },
 }
 
+/// Whether any tool step in `steps` has an automatic transient preview open with real content.
+pub(crate) fn preview_open_for_steps<S: crate::TimelineHost>(s: &S, session: &str, steps: &[Step], live: bool) -> bool {
+    steps.iter().any(|st| st.tool_ref().is_some_and(|t| {
+        let c = crate::tools::Call::from_payload(t.id, t.name, t.status, t.payload);
+        let preview = crate::tools::preview::visible(s, session, &c, live);
+        preview && crate::tools::preview::has_content(s, session, &c, live)
+    }))
+}
+
 /// Whether every step is a thought: a notice never merges into a preceding run of thoughts
 /// alone (`projection.ts`'s `joins`), though thoughts after a notice still join it.
 pub(crate) fn all_thoughts(group: &[Step]) -> bool {

@@ -26,6 +26,7 @@ mod files;
 mod lists;
 mod log;
 pub mod media;
+pub mod preview;
 pub mod script;
 pub mod secret;
 pub(crate) mod plain;
@@ -63,6 +64,7 @@ pub fn tls_cache_bytes() -> usize {
         .saturating_add(execute::viewable_cache_bytes())
         .saturating_add(log::cache_bytes())
         .saturating_add(console::highlight_cache_bytes())
+        .saturating_add(preview::cache_bytes())
         .saturating_add(crate::turns::codemode::cache_bytes())
 }
 
@@ -73,6 +75,7 @@ pub(crate) fn rest_trim(keep_sessions: Option<&[&str]>, full_rest: bool) {
     diff_cache::rest_trim(full_rest);
     log::rest_trim(full_rest);
     console::rest_trim(full_rest);
+    preview::rest_trim(full_rest);
     crate::turns::codemode::rest_trim(full_rest);
 }
 
@@ -84,6 +87,7 @@ pub(crate) fn trim_diff_caches() {
 pub(crate) fn forget_sessions(session_ids: &[String]) {
     plain::forget_viewable_sessions(session_ids);
     files::forget_sessions(session_ids);
+    preview::forget_sessions(session_ids);
     diff_cache::rest_trim(false);
 }
 pub(crate) use lists::{column_below, column_min};
@@ -178,6 +182,11 @@ impl Display {
     /// Call `c`'s display: open when it was opened, or by default (a shell, where Timeline
     /// detail expands shells), and `opens` says it may be.
     pub fn of<S: TimelineHost>(s: &S, cx: Ctx, c: &Call, opens: bool) -> Self {
+        Self::with_default(s, cx, c, opens, default_open(s, c))
+    }
+
+    /// Like [`Self::of`], with an explicit `default_open` (used by transient inline previews).
+    pub fn with_default<S: TimelineHost>(s: &S, cx: Ctx, c: &Call, opens: bool, default_open: bool) -> Self {
         let phase = match c.status {
             ToolStatus::Pending if cx.live => Phase::Pending,
             ToolStatus::Running if cx.live => Phase::Running,
@@ -186,12 +195,18 @@ impl Display {
             ToolStatus::Error => Phase::Errored,
         };
         let disclosure = key(c.id);
-        let open = opens && crate::disclosure::is_open(s, &disclosure, default_open(s, c));
+        let open = opens && crate::disclosure::is_open(s, &disclosure, default_open);
         // A body springing shut stays mounted under its row's clip until the fold lands, so it
         // slides away with the height rather than vanishing from the frame the press lands in.
         let shutting = opens && !open && crate::disclosure::is_shutting(s, &disclosure);
         let fold = if open { Fold::Expanded } else { Fold::Collapsed };
         Display { phase, fold, shutting }
+    }
+
+    /// Display for a tool row whose inline preview opens automatically while active/lingering.
+    pub fn inline_preview<S: TimelineHost>(s: &S, cx: Ctx, c: &Call, opens: bool) -> (Self, bool) {
+        let auto = preview::visible(s, cx.session, c, cx.live);
+        (Self::with_default(s, cx, c, opens, auto), auto)
     }
 
     /// Still being written or running: its title shimmers.
@@ -243,6 +258,10 @@ pub fn sub_key(id: &str, part: impl std::fmt::Display) -> String {
 pub fn shows_body_with<S: TimelineHost>(s: &S, cx: Ctx, c: &Call, after_changes: bool) -> bool {
     let is_shell_msg = c.summary().shell_message;
     let cx = if is_shell_msg { Ctx { live: true, ..cx } } else { cx };
+    let error_card = *c.status == ToolStatus::Error && !c.is_script_error() && c.name != "execute" && !c.is_stopped();
+    let preview_body = !error_card && media::media_tool(c.name).is_none()
+        && (preview::visible(s, cx.session, c, cx.live) || crate::disclosure::is_open(s, &key(c.id), false));
+    if preview_body { return true; }
     let script_error = c.is_script_error();
     if *c.status == ToolStatus::Error && (script_error || c.name != "execute") && !c.is_stopped() {
         return crate::disclosure::is_open(s, &key(c.id), default_open(s, c));
@@ -368,7 +387,8 @@ fn cached_with<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[Call], after_c
     let mut h = std::hash::DefaultHasher::new();
     let shimmer_knobs = cx.live.then(|| crate::knobs::working_shimmer_knobs(s.knobs()));
     let fold_knobs = (crate::disclosure::springing(s), s.knobs().get(&crate::disclosure::FOLD_SPEED).to_bits());
-    (cx.session, cx.live, cx.sticky.to_bits(), crate::scroller::device_scale().to_bits(), p.theme, p.generation, p.dark, opencode_i18n::locale().id(), [crate::style::hover_none(), s.reduced_motion(), s.software_decorative_reduced()], s.session_directory(cx.session), s.timeline_detail(), fold_knobs).hash(&mut h);
+    (cx.session, cx.live, cx.sticky.to_bits(), crate::scroller::device_scale().to_bits(), p.theme, p.generation, p.dark, opencode_i18n::locale().id(), [crate::style::hover_none(), s.reduced_motion(), s.software_decorative_reduced()], s.session_directory(cx.session), s.timeline_detail()).hash(&mut h);
+    (fold_knobs, preview::generation()).hash(&mut h);
     shimmer_knobs.hash(&mut h);
     let flatten = s.flatten_code_mode();
     let flat = s.full_codemode(cx.session) && !flatten;
@@ -378,6 +398,7 @@ fn cached_with<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, calls: &[Call], after_c
     for c in calls {
         (c.id, c.name, std::mem::discriminant(c.status), s.tool_row_action_version(c.id)).hash(&mut h);
         (c.summary().input.input_hash, c.summary().metadata_hash).hash(&mut h);
+        output_len(c).hash(&mut h); // O(1) real output length lets active previews refresh as output arrives.
         if flat && c.name == "execute" {
             execute::shown_calls(s, c.id).hash(&mut h);
         } else if flatten && let Some(sid) = c.summary().source_call_id() {
@@ -438,6 +459,9 @@ pub enum Press {
     None,
     /// Opens and closes the call (or part of it) kept open under this key.
     Toggle(String),
+    /// Opens/closes a transient-default preview: `default_open` is whether the row shows open
+    /// untouched (auto preview), so the first press shuts it instead of re-opening it.
+    ToggleDefault(String, bool),
 }
 
 /// A call's trigger line: the trigger itself, keyed `tool-{id}` (its words, and the arrow when it
@@ -493,7 +517,12 @@ pub fn trigger<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, d: Display, t
         words = words.child(badge);
     }
     let mut button = row().key(id.clone()).h(28.0).gap(if t.compact { 6.0 } else { 0.0 }).center_y().shrink().min_w(0.0).frame_motion(INSTANT).child(words);
-    if let Press::Toggle(k) = press {
+    let toggle = match press {
+        Press::None => None,
+        Press::Toggle(k) => Some((k, default_open(s, c))),
+        Press::ToggleDefault(k, default) => Some((k, default)),
+    };
+    if let Some((k, default)) = toggle {
         let a = el().key("arrow").w(if t.compact { 16.0 } else { 24.0 }).h(24.0).center().frame_motion(INSTANT).child(arrow(p, d.open()));
         button = button
             .child(a.group_opacity(if d.open() || crate::style::hover_none() { 1.0 } else { 0.0 }, 1.0))
@@ -504,7 +533,7 @@ pub fn trigger<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call, d: Display, t
             .focus_default(p)
             .hover_group_focus()
             .hover_motion(HOVER_FADE, HOVER_FADE)
-            .on_press(crate::disclosure::set::<S>(k, default_open(s, c), id));
+            .on_press(crate::disclosure::set::<S>(k, default, id));
     }
     let code_act = source_execute_code_action(s, p, cx.session, c);
     let host = s.tool_row_action(p, cx.session, c);
@@ -563,14 +592,17 @@ pub fn body(content: El, rail: bool, gap: f32) -> El {
 /// A trigger line, and `content` under it while open, folding open and shut; the whole tool is
 /// the hover group its buttons follow.
 pub fn disclosure<S: TimelineHost>(s: &S, line: El, d: Display, content: impl FnOnce() -> El) -> El {
-    let c = col().w_full().hover_group_focus().hover_motion(INSTANT, INSTANT).child(line);
-    if !d.mounted() {
-        return c;
-    }
+    disclosure_with(s, line, None, d, content)
+}
+
+/// [`disclosure`] with an optional transient preview strip that sits directly under the trigger
+/// line, before any manually opened body. The strip never takes focus or intercepts presses.
+pub fn disclosure_with<S: TimelineHost>(s: &S, line: El, prelude: Option<El>, d: Display, content: impl FnOnce() -> El) -> El {
+    let c = col().w_full().hover_group_focus().hover_motion(INSTANT, INSTANT).child(line).children(prelude);
+    if !d.mounted() { return c; }
     let body = crate::disclosure::reveal(s.knobs(), content());
-    // Shutting, the body's height drops on the press frame so the row springs at once, while
-    // what it showed stays painted under the row's clip until the fold lands. The wrapper is
-    // there open and shut alike, so the body never remounts on its way out.
+    // Shutting, the body's height drops on the press frame while what it showed stays painted
+    // under the row's clip; the wrapper exists open/shut so the body never remounts on exit.
     c.child(crate::disclosure::body_slot(body, d.shutting))
 }
 

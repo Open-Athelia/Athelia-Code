@@ -35,8 +35,8 @@ pub const SLOW: Knob = Knob::choice("Slow motion (0.25x)", &["Off", "On"], 0).ab
 
 const EXPERIMENTAL_GROUP: &str = "Experimental";
 const ON_OFF: &[&str] = &["Off", "On"];
-const ORGANIZE_LABELS: &[&str] = &["One list", "Customize", "Recent", "Consolidated"];
-const ORGANIZE_LABELS_BASIC: &[&str] = &["One list", "Customize"];
+const ORGANIZE_LABELS: &[&str] = &["One list", "Customize", "Recent"];
+const ORGANIZE_LABELS_DEV: &[&str] = &["One list", "Customize", "Recent", "Consolidated"];
 
 const fn exp_switch(name: &'static str, about: &'static str) -> Knob {
     Knob::choice(name, ON_OFF, 0).about(about).hints(ON_OFF)
@@ -80,7 +80,7 @@ fn pref_knob(row: &PreferenceRow) -> Knob {
         "settings-tab-groups" => exp_switch("Tab groups", "Group session tabs in vertical sidebar"),
         "settings-sidebar-sections" => exp_switch("Sidebar sections", "Multi-select side tabs into collapsible headers"),
         "settings-sidebar-organize" => {
-            let labels = if Organize::options().len() > 2 { ORGANIZE_LABELS } else { ORGANIZE_LABELS_BASIC };
+            let labels = if Organize::options().len() > 3 { ORGANIZE_LABELS_DEV } else { ORGANIZE_LABELS };
             Knob::choice("Organize vertical sidebar", labels, 0)
                 .label("Vertical sidebar")
                 .about("How side tabs organize sessions")

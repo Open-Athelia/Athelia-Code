@@ -10,7 +10,7 @@ use rune::{Color, El, GrowthSpec, Span, Tx, col, el, row, text};
 
 use super::plain::one_line;
 use super::log::{self, Excerpt};
-use super::{Call, Ctx, Display, Phase, Press, Trigger, body, disclosure, output, trigger};
+use super::{Call, Ctx, Display, Phase, Press, Trigger, body, disclosure_with, output, preview, trigger};
 use crate::TimelineHost;
 use crate::focus::FocusExt;
 use crate::palette::Pal;
@@ -62,11 +62,20 @@ pub fn shell<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
                 card=card.child(crate::disclosure::body_slot(crate::disclosure::reveal(s.knobs(),excerpt), d.shutting));
             }
         }
-        return col().w_full().hover_group_focus().hover_motion(INSTANT, INSTANT).child(trigger(s,p,cx,c,d,t,Press::Toggle(super::key(c.id)),None)).child(card);
+        let prelude = (!d.open() && preview::visible(s, cx.session, c, cx.live))
+            .then(|| preview::view(s, p, cx.session, c, cx.live))
+            .flatten();
+        return col().w_full().hover_group_focus().hover_motion(INSTANT, INSTANT)
+            .child(trigger(s, p, cx, c, d, t, Press::Toggle(super::key(c.id)), None))
+            .children(prelude)
+            .child(card);
     }
     // Open, the console starts the small gap under the trigger's line, which ends 6 above the
     // trigger's foot (`timeline-next.css:395-402`, `:486-494`).
-    disclosure(s, trigger(s, p, cx, c, d, t, Press::Toggle(super::key(c.id)), None), d, || {
+    let prelude = (!d.open() && preview::visible(s, cx.session, c, cx.live))
+        .then(|| preview::view(s, p, cx.session, c, cx.live))
+        .flatten();
+    disclosure_with(s, trigger(s, p, cx, c, d, t, Press::Toggle(super::key(c.id)), None), prelude, d, || {
         let out = current_output(s, c);
         body(console(s, p, cx.session, c.id, (!command.is_empty()).then_some((command, d.open())), &out), false, crate::timeline::rhythm::S - 6.0)
     })

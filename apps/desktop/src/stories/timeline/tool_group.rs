@@ -187,8 +187,8 @@ fn open(s: &mut App, tx: &mut Play<App>) {
 /// [`session_view::turns::press_group`] directly to exercise the lazy backward height estimator.
 fn flip(s: &mut App, tx: &mut Tx) {
     match *s.fixture_run.variant {
-        3 => return crate::turns::press_group(s, tx, &sid(s), TALL_GROUP),
-        4..=6 => return crate::turns::press_group(s, tx, &sid(s), GROUP),
+        3 => return crate::turns::press_group(s, tx, &sid(s), TALL_GROUP, false),
+        4..=6 => return crate::turns::press_group(s, tx, &sid(s), GROUP, false),
         _ => {}
     }
     let count = if matches!(*s.fixture_run.variant, 1 | 2) { LIVE_TOOLS } else { TOOLS };

@@ -76,15 +76,16 @@ pub(super) fn picked(s: &mut App, tx: &mut Tx) {
 /// Home's labels: Desktop's rows, headings and project list leave letter-spacing normal (13 px at
 /// 440 or 530), where its controls take -0.04 (`UI`), on Desktop's 24 px line: a 16 pt line centred
 /// in the row put the text half a device pixel lower at 1.875x, a pixel lower once rounded.
-const HOME: rune::TextStyle = rune::TextStyle::new(13.0, 440.0).lh(24.0);
-const HOME_MED: rune::TextStyle = rune::TextStyle::new(13.0, 530.0).lh(24.0);
+const HOME: rune::TextStyle = rune::TextStyle::new(13.0, 440.0).lh(20.0);
+const HOME_MED: rune::TextStyle = rune::TextStyle::new(13.0, 530.0).lh(20.0);
+const HOME_SECTION: rune::TextStyle = rune::TextStyle::new(10.5, 580.0).lh(18.0).tracking(0.12);
 
-const GRID_MAX: f32 = 1056.0;
+const GRID_MAX: f32 = 1000.0;
 /// Consolidated navigation's single-column width (`max-w-[768px]`).
 const SCOPED_MAX: f32 = 768.0;
-const PROJECTS_W: f32 = 256.0;
-const GRID_GAP: f32 = 32.0;
-const SESSIONS_MAX: f32 = 720.0;
+const PROJECTS_W: f32 = 232.0;
+const GRID_GAP: f32 = 28.0;
+const SESSIONS_MAX: f32 = 740.0;
 
 /// Quantizes `window` to the only values `home` observes: `Tier::of(w)` breakpoints (`MD`/`LG`)
 /// and `search::panel`'s `max_h` clamp (`min(320, 0.4 * h)`, saturated at `800 pt`).
@@ -222,7 +223,7 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
     let labels_w = (width - 12.0 - 12.0 - 16.0 - ROW_GAP).max(0.0);
 
     // `sticky top-0 bg-base pb-1 pt-6 md:pb-3 md:pt-12`.
-    let mut header = col().key("home-sessions-header").w_full().pt(tier.pick(24.0, 48.0)).pb(tier.pick(4.0, 12.0)).fill(p.bg_base).sticky_top(0.0);
+    let mut header = col().key("home-sessions-header").w_full().pt(tier.pick(12.0, 22.0)).pb(tier.pick(2.0, 8.0)).fill(p.bg_base).sticky_top(0.0);
     let home_main = crate::plugin_host::home_main_slots(s, p);
     let show_new_btn = !groups.is_empty() && can_create;
     header = header.child(search::field(s, p, selected, width, window_h, tier == Tier::Narrow, scoped));
@@ -252,7 +253,7 @@ fn sessions_column(s: &App, p: &Pal, selected: Option<&model::Project>, tier: Ti
         let title = group.title;
         // `sticky h-7 ps-1.5 md:ps-3`, the label `text-muted [font-weight:440]`.
         let mut head = row().key(format!("h-{title}")).w_full().h(28.0).pl(tier.pick(6.0, 12.0)).center_y()
-            .fill(p.bg_base).sticky_top(tier.header_top()).stuck_fade(16.0, 16.0).child(text(title).font(HOME).color(p.muted));
+            .fill(p.bg_base).sticky_top(tier.header_top()).stuck_fade(16.0, 16.0).child(text(title).font(HOME_SECTION).color(p.muted));
         if n == 0 {
             // Only the first header carries `.home-session-group-header::before` and `::after`
             // (`packages/app/src/home/sessions/view.tsx` `elevated={index === 0}`,
@@ -363,8 +364,8 @@ fn empty(p: &Pal, can_create: bool) -> El {
         .child(text(t!("home.sessions.empty.description")).font(UI.lh(20.0)).color(p.muted).mb(4.0));
     if can_create {
         e = e.child(
-            new_session_row(p, "home-empty-new", 11.0, p.text, p.text, UI_MED.lh(20.0))
-                .fill(p.q.neutral).box_shadow(Pal::ring_out(p.q.neutral_ring)).shadow(1.0, 1.5, p.q.neutral_shadow),
+            new_session_row(p, "home-empty-new", 11.0, p.selection_ink(), p.selection_ink(), UI_MED.lh(20.0))
+                .fill(p.selection_fill()),
         );
     }
     e
@@ -395,9 +396,9 @@ fn placeholder_rows(p: &Pal, tier: Tier, show_project: bool) -> El {
     const WIDTHS: [f32; 6] = [56.0, 38.0, 66.0, 46.0, 30.0, 52.0];
     let mut rows = col().key("home-session-skeleton").w_full().pt(tier.pick(4.0, 12.0)).pr(12.0).child(el().h(28.0)).child(el().h(tier.pick(8.0, 16.0)));
     for (i, width) in WIDTHS.iter().enumerate() {
-        let bar = row().key("bar").grow(1.0).shrink().min_w(0.0).child(el().w_frac(width / 100.0).h(8.0).radius(4.0).fill(p.layer2));
+        let bar = row().key("bar").grow(1.0).shrink().min_w(0.0).child(el().w_frac(width / 100.0).h(7.0).radius(3.5).fill(p.layer2));
         rows = rows.child(
-            row().key(format!("placeholder-{i}")).w_full().h(if tier == Tier::Narrow && show_project { 48.0 } else { 40.0 })
+            row().key(format!("placeholder-{i}")).w_full().h(if tier == Tier::Narrow && show_project { 44.0 } else { 36.0 })
                 .pl(tier.pick(6.0, 12.0)).pr(tier.pick(12.0, 40.0)).gap(tier.pick(8.0, 6.0)).mb(1.0).center_y()
                 .child(el().size(16.0, 16.0).radius(4.0).fill(p.layer2)).child(bar)
                 .children(show_project.then(|| el().w(64.0).h(8.0).radius(4.0).fill(p.layer1))),
@@ -428,7 +429,7 @@ fn list_row(s: &App, p: &Pal, ses: &SessionInfo, nav_ids: &std::rc::Rc<Vec<Strin
     let parts = Parts::of(s, p, ses, labels_w, show_project, stacked, ROW_GAP);
     let mut r = row()
         .key(format!("r-{}", ses.id)).role("button").label(title_of(ses)).focusable(true).focus_selected(index == 0)
-        .w_full().h(if stacked { 48.0 } else { 40.0 }).pl(tier.pick(6.0, 12.0)).pr(12.0).gap(ROW_GAP).center_y().radius(6.0)
+        .w_full().h(if stacked { 44.0 } else { 36.0 }).pl(tier.pick(6.0, 10.0)).pr(10.0).gap(ROW_GAP).center_y().radius(6.0)
         .focus_inset(p).hover_group().hover(p.hover).press(p.pressed)
         .on_hover_change(move |s: &mut App, inside, tx: &mut Tx| {
             if hover_session(s, &hover_id, inside, tx) {
@@ -675,10 +676,10 @@ fn no_server_home(s: &App, p: &Pal) -> El {
         .w_full()
         .max_w(460.0)
         .padding(20.0)
-        .gap(14.0)
-        .radius(10.0)
-        .fill(p.layer2)
-        .box_shadow(Pal::ring_out(p.ring))
+        .gap(12.0)
+        .radius(8.0)
+        .fill(p.layer1)
+        .border(1.0, p.border_muted)
         .child(
             col()
                 .w_full()
@@ -720,10 +721,10 @@ fn no_servers_connected_home(p: &Pal) -> El {
         .w_full()
         .max_w(460.0)
         .padding(20.0)
-        .gap(14.0)
-        .radius(10.0)
-        .fill(p.layer2)
-        .box_shadow(Pal::ring_out(p.ring))
+        .gap(12.0)
+        .radius(8.0)
+        .fill(p.layer1)
+        .border(1.0, p.border_muted)
         .child(
             col()
                 .w_full()

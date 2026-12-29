@@ -103,7 +103,7 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
     }
     let content_w = (width - 48.0).clamp(280.0, athelia_home::CONTENT_W);
     let show_status = content_w > 620.0;
-    let show_hints = content_w > 720.0;
+    let show_hints = content_w > 640.0;
     let after = crate::plugin_host::draft_composer_after_slots(s, p);
     let composer_block = rune::region_with(
         "draft-composer",
@@ -148,10 +148,10 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
     }
     inner = inner
         .child(athelia_home::hero(width, p))
-        .child(composer_block.mt(20.0))
-        .child(athelia_home::actions(p, content_w).mt(18.0))
+        .child(composer_block.mt(16.0))
+        .child(athelia_home::actions(p, content_w).mt(14.0))
         .child(athelia_home::projects(s, p).mt(18.0))
-        .children(athelia_home::recent(s, p).map(|recent| recent.mt(18.0)));
+        .children(athelia_home::recent(s, p).map(|recent| recent.mt(16.0)));
     if let Some(tip) = super::home::tip::new_session(s, p) {
         inner = inner.child(tip.mt(12.0));
     }
@@ -160,7 +160,7 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         .w_full()
         .items_center()
         .px(24.0)
-        .pt(20.0)
+        .pt(16.0)
         .pb(22.0)
         .child(inner);
     let viewport = col().w_full().grow(1.0).shrink().min_h(0.0);
@@ -176,8 +176,8 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         .child(
             row()
                 .key("header")
-                .h(48.0)
-                .pl(14.0)
+                .h(40.0)
+                .pl(12.0)
                 .center_y()
                 .window_drag()
                 .child(collapsed_slot(s)),

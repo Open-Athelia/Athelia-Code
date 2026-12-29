@@ -18,10 +18,9 @@ pub(super) fn stage_card(op: &Op, p: &Pal, header: El, body: El) -> El {
         .pt(9.0)
         .pb(9.0)
         .gap(6.0)
-        .radius(12.0)
-        .fill(p.layer1.alpha(0.88))
+        .radius(8.0)
+        .fill(p.layer1)
         .border(1.0, p.border_muted)
-        .box_shadow(Pal::ring_out(p.ring))
         .child(header)
         .child(body)
 }

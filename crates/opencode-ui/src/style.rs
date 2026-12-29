@@ -13,7 +13,7 @@ pub const INSTANT: Anim = Anim::INSTANT;
 /// Hover-revealed controls appear and hide immediately rather than fading opacity on pointer hover.
 pub const HOVER_FADE: Anim = Anim::INSTANT;
 
-// Type: Inter variable (weights 440/530/670 are real instances) and IBM Plex Mono.
+// Type: Geist variable (Athelia default) with Inter fallback, and OpenMono for code.
 pub const UI: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
 pub const UI_MED: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0).tracking(-0.04);
 pub const UI_SMALL: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
@@ -140,16 +140,17 @@ pub const CONTENT_W: f32 = 696.0;
 
 /// Desktop's dock: the composer and all that stacks with it sit off the chat's sides and bottom,
 /// so at full width they stand slightly wider than the reply text on each side.
-pub const DOCK_SIDE: f32 = 14.0;
-pub const DOCK_W: f32 = CONTENT_W + 2.0 * DOCK_SIDE;
+pub const DOCK_SIDE: f32 = 12.0;
+/// The composer shares the reading measure; `DOCK_SIDE` is only the dock's bottom/outer gutter.
+pub const DOCK_W: f32 = CONTENT_W;
 
 /// The composer box's corner radius: evolved Athelia calm rounded surface. The new-session
 /// Easter egg's paddle grows out of the composer from this radius.
-pub const COMPOSER_RADIUS: f32 = 14.0;
+pub const COMPOSER_RADIUS: f32 = 8.0;
 
 /// The composer surface's background fill: `layer1` in dark mode, `bg_base` in light mode.
 pub fn composer_fill(p: &Pal) -> Color {
-    if p.dark { p.layer1 } else { p.bg_base }
+    p.layer1
 }
 
 /// Shared outline quote glyph used by quote buttons and quote cards.
@@ -206,8 +207,8 @@ impl Width {
 
 /// The timeline's column this frame: the reply text's measure, where its rows stop growing.
 pub fn content_w() -> f32 { SESSION_W.get() }
-/// The composer and its docks' width this frame, 12 pt wider than the column each side.
-pub fn dock_w() -> f32 { content_w() + 2.0 * DOCK_SIDE }
+/// The composer and its docks' width this frame: the same measure as the reading column.
+pub fn dock_w() -> f32 { content_w() }
 /// Sets the column the frame's session views draw at; the host calls it before building them.
 pub fn set_content_w(w: f32) { SESSION_W.set(w); }
 /// Tells this frame's session views the window is narrow; the host calls it before building them.
@@ -312,7 +313,7 @@ pub fn field(edit: &rune::TextEdit, style: TextStyle) -> El {
 pub fn hover_reveal(e: El) -> El { if hover_none() { e } else { e.group_opacity(0.0, 1.0) } }
 
 /// The session header's height (`.session-header-layout`'s `block-size: 48px`).
-pub const HEADER_H: f32 = 48.0;
+pub const HEADER_H: f32 = 44.0;
 
 /// The timeline's two side paddings together: `px-6`, `px-4` in a narrow window.
 pub fn sides() -> f32 {

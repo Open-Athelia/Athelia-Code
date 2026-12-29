@@ -15,7 +15,7 @@ use rune::{El, TextStyle, col, el, row, text};
 use serde_json::Value;
 
 use super::lists::{loaded_item, read_args_summary};
-use super::{Call, Ctx, Display, Press, Trigger, body, disclosure, file_name, still, trigger};
+use super::{Call, Ctx, Display, Press, Trigger, body, disclosure, disclosure_with, file_name, trigger};
 use crate::TimelineHost;
 use crate::focus::FocusExt;
 use crate::palette::Pal;
@@ -131,7 +131,7 @@ fn called_chip(p: &Pal, name: &str) -> El {
 /// pure-JS scripts, streaming scripts, or >10 fan-out loops. Shows title + concise summary +
 /// optional Failed badge + `</>` view-code button; never renders an inline Output row.
 pub fn script_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
+    let (d, auto) = Display::inline_preview(s, cx, c, true);
     let sum = c.summary();
     let summary = script_summary_from(sum, c.status);
     let failed = script_runtime_error_payload(c.status, c.payload).is_some();
@@ -146,7 +146,8 @@ pub fn script_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         tag,
         ..Default::default()
     };
-    still(trigger(s, p, cx, c, d, t, Press::None, view_code))
+    let line = trigger(s, p, cx, c, d, t, Press::ToggleDefault(super::key(c.id), auto), view_code);
+    disclosure(s, line, d, || super::preview::view(s, p, cx.session, c, cx.live).unwrap_or_else(|| col()))
 }
 
 fn format_script_counts(sc: &opencode_kit::model::ExecuteScriptCounts) -> Option<String> {
@@ -330,10 +331,12 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
         .chain(s.tool_row_action(p, cx.session, c))
         .collect();
     let line = super::action_line(row().key("line").w_full().h(28.0).gap(2.0).center_y(), button, actions);
+    let auto = super::preview::visible(s, cx.session, c, cx.live);
+    let prelude = (!d.open() && auto).then(|| super::preview::view(s, p, cx.session, c, cx.live)).flatten();
     if !expandable {
-        return still(line);
+        return col().w_full().hover_group_focus().hover_motion(INSTANT, INSTANT).child(line).children(prelude);
     }
-    disclosure(s, line, d, || {
+    disclosure_with(s, line, prelude, d, || {
         let inp = c.payload.input();
         let entries: Vec<(&String, &Value)> = inp.as_object().map(|m| m.iter().collect()).unwrap_or_default();
         let raw_json = serde_json::to_string_pretty(&inp).unwrap_or_else(|_| "{}".into());
@@ -435,6 +438,9 @@ pub fn mcp_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
 /// `Loaded <namespace> tools` when filtering by namespace, or `Searched tools <query>`.
 pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
     let d = Display::of(s, cx, c, false);
+    let prelude = super::preview::visible(s, cx.session, c, cx.live)
+        .then(|| super::preview::view(s, p, cx.session, c, cx.live))
+        .flatten();
     let repeat = repeat_badge(p, c.summary().repeat_count());
     let code_act = super::source_execute_code_action(s, p, cx.session, c);
     let sum = c.summary();
@@ -465,25 +471,28 @@ pub fn codemode_search_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) 
     if let Some(act) = code_act {
         r = r.justify_between().child(row().key("actions").gap(2.0).center_y().child(act));
     }
-    still(r)
+    // Informational search rows have no manual body; the real result streams beneath the line
+    // while active/lingering and collapses back to the truthful loaded/searched label.
+    disclosure_with(s, r, prelude, d, || col())
 }
 
 /// Code Mode `llm()` row (`CodeModeLlmTool`, `codemode-tools.tsx:288-323`): `Model <subtitle> [×N]`.
 pub fn codemode_llm_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
+    let (d, auto) = Display::inline_preview(s, cx, c, true);
     let t = Trigger {
         title: opencode_i18n::t!("ui.timeline.codemode.modelCall").into(),
         compact: true,
         subtitle: c.summary().llm_subtitle().map(str::to_owned),
         ..Default::default()
     };
-    still(trigger(s, p, cx, c, d, t, Press::None, None))
+    let line = trigger(s, p, cx, c, d, t, Press::ToggleDefault(super::key(c.id), auto), None);
+    disclosure(s, line, d, || super::preview::view(s, p, cx.session, c, cx.live).unwrap_or_else(|| col()))
 }
 
 /// Repeated `read` call collapsed from a Code Mode loop (`RepeatedReadTool`,
 /// `codemode-tools.tsx:326-358`): `Read app.ts offset=1 limit=2 ×60`.
 pub fn repeated_read_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
+    let (d, auto) = Display::inline_preview(s, cx, c, true);
     let sum = c.summary();
     let t = Trigger {
         title: opencode_i18n::t!("ui.tool.read").into(),
@@ -492,5 +501,6 @@ pub fn repeated_read_tool<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) ->
         args: read_args_summary(sum),
         ..Default::default()
     };
-    still(trigger(s, p, cx, c, d, t, Press::None, None))
+    let line = trigger(s, p, cx, c, d, t, Press::ToggleDefault(super::key(c.id), auto), None);
+    disclosure(s, line, d, || super::preview::view(s, p, cx.session, c, cx.live).unwrap_or_else(|| col()))
 }
