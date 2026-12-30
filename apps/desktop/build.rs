@@ -52,6 +52,7 @@ fn main() {
         write_disk_builtins_stub(std::path::Path::new(&out_dir));
     }
     embed_build_commit(std::path::Path::new(&manifest_dir), packaged || release_profile);
+    embed_ief_optional_assets(std::path::Path::new(&manifest_dir), std::path::Path::new(&out_dir));
     if env("CARGO_CFG_TARGET_OS").as_deref() != Some("windows") {
         return;
     }
@@ -122,6 +123,30 @@ pub static TSCONFIG: &str = \"\";
     let path = out.join("js_builtins.rs");
     if std::fs::read_to_string(&path).ok().as_deref() != Some(STUB) {
         std::fs::write(&path, STUB).ok();
+    }
+}
+
+/// Writes optional IEF sibling asset includes when those files exist at build time; the
+/// managed-sidecar loader embeds them alongside the always-present optional files.
+fn embed_ief_optional_assets(manifest_dir: &std::path::Path, out_dir: &std::path::Path) {
+    let dir = manifest_dir.join("assets/ief/optional");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut code = String::new();
+    for (file, symbol) in [("discovery.js", "DISCOVERY_ENTRY"), ("memory.js", "MEMORY_ENTRY")] {
+        let asset = dir.join(file);
+        if asset.is_file() {
+            println!("cargo:rerun-if-changed={}", asset.display());
+            let path = asset.to_string_lossy();
+            code.push_str(&format!(
+                "pub(crate) const {symbol}: (&str, &str) = ({file:?}, include_str!({path:?}));\n"
+            ));
+        } else {
+            code.push_str(&format!("pub(crate) const {symbol}: (&str, &str) = (\"\", \"\");\n"));
+        }
+    }
+    let path = out_dir.join("ief_optional_discovery.rs");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(code.as_str()) {
+        let _ = std::fs::write(&path, code);
     }
 }
 

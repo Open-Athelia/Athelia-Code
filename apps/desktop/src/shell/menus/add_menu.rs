@@ -359,10 +359,12 @@ impl App {
     /// immediately on send so they never leak into subsequent prompts and restore cleanly if the
     /// server rejects or fails the command.
     pub fn send_command(&mut self, mut prompt: Prompt, alternate: bool, tx: &mut Tx) {
-        let model = prompt.model.clone().unwrap_or_else(|| self.selection().model);
-        if let Some(block) = crate::account::inference::delivery_block(self, Some(&model)) {
-            crate::account::inference::show_delivery_block(self, block, tx);
-            return;
+        if !crate::account::inference::is_local_memory_command(&prompt) {
+            let model = prompt.model.clone().unwrap_or_else(|| self.selection().model);
+            if let Some(block) = crate::account::inference::delivery_block(self, Some(&model)) {
+                crate::account::inference::show_delivery_block(self, block, tx);
+                return;
+            }
         }
         let req_id = prompt.id.get_or_insert_with(opencode_kit::client::message_id).clone();
         let target = crate::restore::draft_key(&self.route).unwrap_or_default();

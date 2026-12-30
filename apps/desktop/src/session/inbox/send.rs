@@ -189,9 +189,13 @@ impl App {
         }
         // Native pre-outbox requirement: no prompt, queue/steer, comment, retry or command that
         // dispatches model input may leave without a verified Athelia connection and allowed model.
-        // Local non-model client slash commands remain allowed; drafts stay untouched when blocked.
+        // Local non-model client slash commands and the explicitly resolved local `/memory` server
+        // command remain allowed; drafts stay untouched when blocked.
         let local_slash = is_local_client_slash(&self.composer.text);
-        if !local_slash {
+        let local_memory_command = self
+            .slash_command(&self.composer.text)
+            .is_some_and(|(name, _)| name == crate::account::inference::LOCAL_MEMORY_COMMAND);
+        if !local_slash && !local_memory_command {
             let model = self.selection().model;
             if let Some(block) = crate::account::inference::delivery_block(self, Some(&model)) {
                 crate::account::inference::show_delivery_block(self, block, tx);
@@ -256,12 +260,17 @@ impl App {
             }
             return;
         }
-        let model = self.selection().model;
-        if let Some(block) = crate::account::inference::delivery_block(self, Some(&model)) {
-            crate::account::inference::show_delivery_block(self, block, tx);
-            return;
-        }
         let command = self.slash_command(&wire.text);
+        let local_memory_command = command
+            .as_ref()
+            .is_some_and(|(name, _)| name == crate::account::inference::LOCAL_MEMORY_COMMAND);
+        if !local_memory_command {
+            let model = self.selection().model;
+            if let Some(block) = crate::account::inference::delivery_block(self, Some(&model)) {
+                crate::account::inference::show_delivery_block(self, block, tx);
+                return;
+            }
+        }
         // Match official `packages/app/src/composer/submit.ts`: block live non-slash, non-shell
         // prompts when no available model is selected so the composer stays intact and no empty
         // session starts.

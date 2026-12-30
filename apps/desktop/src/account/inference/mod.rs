@@ -8,6 +8,7 @@
 //! the provider only through the managed sidecar child environment.
 
 pub(crate) mod contract;
+pub(crate) use contract::MEMORY_ACCOUNT_SCOPE_ENV;
 mod oauth;
 mod sidecar_env;
 mod step;
@@ -224,6 +225,9 @@ fn poll(s: &mut App, tx: &mut Tx) -> bool {
         return false;
     }
     if mismatch.is_some() {
+        // Account live-identity/origin changed: revoke the published memory scope immediately
+        // instead of waiting for the inference reload retry to respawn the sidecar.
+        crate::workspace::servers::sidecar::ief_plugin::clear_memory_scope_snapshot();
         apply_event(s, tx, Event::AccountChanged);
         return true;
     }
@@ -335,6 +339,30 @@ fn session_model(s: &App, session: &str) -> Option<ModelRef> {
     s.session_untracked(session).and_then(|info| info.model.as_deref().cloned())
 }
 
+/// The single local, non-model server command allowed without Athelia model-dispatch delivery gates.
+pub(crate) const LOCAL_MEMORY_COMMAND: &str = "memory";
+
+/// True only for an explicit local `/memory` server-command prompt. `Prompt::command` is set
+/// exclusively by the composer's resolved server-command path; arbitrary prompt text — including
+/// model/API text that merely starts with `/memory` — never matches.
+pub(crate) fn is_local_memory_command(prompt: &opencode_kit::client::Prompt) -> bool {
+    prompt.command.as_deref() == Some(LOCAL_MEMORY_COMMAND)
+}
+
+fn local_memory_command_write(write: &Write) -> bool {
+    match write {
+        Write::Send { prompt, .. }
+        | Write::SendFromRevert { prompt, .. }
+        | Write::StartAs { prompt, .. }
+        | Write::StartInNewWorktree { prompt, .. }
+        | Write::Start { prompt, .. } => is_local_memory_command(prompt),
+        Write::Tracked { write, .. } => local_memory_command_write(write),
+        #[cfg(not(target_arch = "wasm32"))]
+        Write::Gated { write, .. } => local_memory_command_write(write),
+        _ => false,
+    }
+}
+
 /// Model payload for writes that dispatch model input to the server. `None` means the write is not
 /// a model request (shell, permission reply, session metadata, etc.).
 pub(crate) fn model_write_model(s: &App, write: &Write) -> Option<Option<ModelRef>> {
@@ -362,6 +390,9 @@ pub(crate) fn model_write_model(s: &App, write: &Write) -> Option<Option<ModelRe
 /// Checks and presents the required-connection / model / limit state for a model-input write.
 /// Returns true when the write may proceed; false leaves the draft/outbox row untouched.
 pub(crate) fn allow_model_write(s: &mut App, write: &Write, tx: &mut Tx) -> bool {
+    if local_memory_command_write(write) {
+        return true;
+    }
     let Some(model) = model_write_model(s, write) else { return true };
     let model = model.unwrap_or_else(|| s.selection().model);
     if let Some(block) = delivery_block(s, Some(&model)) {

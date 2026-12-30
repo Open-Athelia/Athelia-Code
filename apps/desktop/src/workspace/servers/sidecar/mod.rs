@@ -15,6 +15,7 @@
 
 mod cli;
 pub(crate) mod ief_plugin;
+mod ief_snapshot;
 mod probe;
 mod process;
 mod pty_handoff;
@@ -692,15 +693,20 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
         );
         shell_env::apply_saved_service_env(&mut env, saved, scoped);
     }
-    // Host-owned IEF server plugin: additive to the existing config content and
-    // only for a service this desktop spawns. An already-running service is not
-    // reconfigured; provenance then stays unbound and the host shows no receipt.
-    ief_plugin::apply(&mut env);
     // Explicit opt-in Athelia inference: non-secret provider config merged additively and the
-    // gateway key read from the OS credential store for this managed child process only.
+    // gateway key plus host-derived memory account scope read from the authenticated account for
+    // this managed child process only. Run before the IEF loader so only the host-derived scope
+    // can satisfy the separate memory plugin prerequisite (inherited scope was stripped above).
     if let Err(error) = crate::account::inference::apply_sidecar_env(&mut env) {
         eprintln!("opencode-rune: Athelia provider environment not applied: {error}");
     }
+    // Publish the host-derived memory account scope (or clear it) before the memory loader decides
+    // whether to deploy/merge the separate app-owned memory plugin.
+    ief_plugin::sync_memory_scope_snapshot(&env);
+    // Host-owned IEF server plugins: additive to the existing config content and only for a service
+    // this desktop spawns. An already-running service is not reconfigured; provenance then stays
+    // unbound and the host shows no receipt.
+    ief_plugin::apply(&mut env);
 
     let bundled_version = if reuse || !resolved.bundled { None } else { resolved.version.clone() };
     let version = match policy {

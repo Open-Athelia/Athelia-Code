@@ -1,5 +1,5 @@
-//! Strict validators and wire helpers for the Athelia desktop browser OAuth + inference contract
-//! proposed in `NATIVE-TO-WEBSITE.md` N008/N010. No raw credential is ever logged or put in a URL.
+//! Strict validators and wire helpers for the Athelia desktop browser OAuth + inference contract.
+//! No raw credential is ever logged or put in a URL.
 
 use std::collections::BTreeSet;
 
@@ -20,6 +20,7 @@ pub(super) const PROVIDER_NAME: &str = "Athelia";
 /// OpenCode 2.6 provider package identifier for the OpenAI-compatible adapter.
 pub(super) const PROVIDER_PACKAGE: &str = "@opencode/ai/providers/openai-compatible";
 pub(super) const PROVIDER_ENV: &str = "ATHELIA_DESKTOP_API_KEY";
+pub(crate) const MEMORY_ACCOUNT_SCOPE_ENV: &str = "ATHELIA_IEF_MEMORY_ACCOUNT_SCOPE";
 const INFERENCE_CREDENTIAL_OBJECT: &str = "athelia.device-inference-credential";
 const INFERENCE_CREDENTIAL_SCHEMA: &str = "athelia.device-inference-credential.v1";
 const INFERENCE_STATUS_OBJECT: &str = "athelia.device-inference-status";

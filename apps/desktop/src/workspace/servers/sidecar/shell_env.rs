@@ -94,6 +94,11 @@ const HOST_OPENCODE_ENV: &[&str] = &[
     "OPENCODE_DISABLE_AUTOUPDATE",
     "OPENCODE_TEST_HOME",
     "OPENCODE_PTY_HANDOFF",
+    // Never accept an inherited/raw memory account scope as identity; only the account module may
+    // inject the host-derived scope after this host environment is stripped. The loader-owned
+    // memory trust marker is likewise never inherited; only a successful loader merge emits it.
+    "ATHELIA_IEF_MEMORY_ACCOUNT_SCOPE",
+    "ATHELIA_IEF_MEMORY_TRUSTED",
 ];
 
 fn strip_host_opencode_env(env: &mut BTreeMap<String, String>) {

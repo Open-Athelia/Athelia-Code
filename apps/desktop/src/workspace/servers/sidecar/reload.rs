@@ -48,6 +48,10 @@ pub(crate) fn reload_provider() -> Result<ReloadOutcome, String> {
     if !provider_injection_supported() {
         return Err("managed_service_unavailable".to_owned());
     }
+    // Account sign-out/switch/revocation reaches this path even while sessions are active; refresh
+    // the host-published account-scope snapshot before the Busy return so a loaded memory plugin is
+    // invalidated immediately rather than only after the eventual sidecar restart.
+    ief_plugin::refresh_memory_scope_snapshot();
     let Some(current_server) = current() else { return Err("local_service_unavailable".to_owned()) };
     if active_sessions(&current_server)? {
         return Ok(ReloadOutcome::Busy);
@@ -63,8 +67,12 @@ pub(crate) fn reload_provider() -> Result<ReloadOutcome, String> {
     {
         shell_env::apply_saved_service_env(&mut env, saved, scoped);
     }
+    // Mirror ensure_service ordering: build the account/provider environment on the real reload
+    // env first (scrubbing any inherited scope), then project the host-derived scope and let the
+    // loader see it when deciding whether to deploy/merge the separate memory plugin.
+    crate::account::inference::apply_sidecar_env(&mut env)?;
+    ief_plugin::sync_memory_scope_snapshot(&env);
     ief_plugin::apply(&mut env);
-    crate::account::inference::preflight_sidecar_env(&env)?;
     let current_info = service::read_info(&file).ok_or_else(|| "local_service_unavailable".to_owned())?;
     let resolved = cli::resolve(&env, isolated).map_err(|_| "local_service_unavailable".to_owned())?;
     if let (Some(running), Some(next)) = (current_info.version.as_deref(), resolved.version.as_deref())

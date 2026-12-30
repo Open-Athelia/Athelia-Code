@@ -79,16 +79,43 @@ impl WorkspaceState {
 
     /// Mirror the desktop trust list to the Athelia runtime's trust file so the engine-side
     /// runtime enforces the same trust decision. The runtime directory is `ATHELIA_RUNTIME_DIR`
-    /// when set, otherwise `~/.athelia/runtime` (the runtime plugin's default).
+    /// when set, otherwise `~/.athelia/runtime` (the runtime plugin's default). Also publishes the
+    /// app-owned optional-IEF trust snapshot from the same native trust list.
     fn sync_runtime_trust(&self) -> Result<(), String> {
-        let dir = runtime_paths::runtime_dir().ok_or_else(|| "no runtime directory available".to_owned())?;
-        fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-        let body = json!({ "trusted": self.trusted });
-        let tmp = dir.join(format!("trust.json.{}.tmp", std::process::id()));
-        fs::write(&tmp, body.to_string()).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        let target = dir.join("trust.json");
-        fs::rename(&tmp, &target).map_err(|e| format!("replace {}: {e}", target.display()))?;
-        Ok(())
+        let legacy = (|| {
+            let dir = runtime_paths::runtime_dir().ok_or_else(|| "no runtime directory available".to_owned())?;
+            fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+            let body = json!({ "trusted": self.trusted });
+            let tmp = dir.join(format!("trust.json.{}.tmp", std::process::id()));
+            fs::write(&tmp, body.to_string()).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+            let target = dir.join("trust.json");
+            fs::rename(&tmp, &target).map_err(|e| format!("replace {}: {e}", target.display()))?;
+            Ok(())
+        })();
+        #[cfg(not(target_arch = "wasm32"))]
+        let optional = crate::workspace::servers::sidecar::ief_plugin::publish_trust_snapshot(&self.trusted);
+        #[cfg(target_arch = "wasm32")]
+        let optional: Result<(), String> = Ok(());
+        legacy.and(optional)
+    }
+}
+
+/// Startup sync for the app-owned optional-plugin trust snapshot from persisted native trust
+/// (never env flags, client claims or workspace config).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sync_optional_trust_snapshot_from_storage() {
+    let trusted = crate::storage::json(GLOBAL, TRUST_KEY)
+        .and_then(|value| value.get("trusted").and_then(|v| v.as_array()).cloned())
+        .map(|items| {
+            items
+                .into_iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .filter(|item| !item.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if let Err(error) = crate::workspace::servers::sidecar::ief_plugin::publish_trust_snapshot(&trusted) {
+        eprintln!("opencode-rune: optional IEF trust snapshot not published: {error}");
     }
 }
 
