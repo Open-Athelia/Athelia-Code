@@ -158,14 +158,13 @@ fn clean_text(raw: &str, max: usize) -> Option<String> {
 }
 
 fn valid_window(value: &str) -> bool {
-    matches!(value, "fiveHour" | "daily" | "weekly" | "monthly")
+    matches!(value, "fiveHour" | "daily" | "monthly")
 }
 
 fn window_view_label(window: &str) -> Option<&'static str> {
     match window {
         "fiveHour" => Some("5-hour"),
         "daily" => Some("Today"),
-        "weekly" => Some("This week"),
         "monthly" => Some("This month"),
         _ => None,
     }
@@ -193,8 +192,9 @@ fn notice_from_profile(profile: &Profile, quota: &QuotaView, previous: Option<&L
         Some("requests") => format!("Your {} plan has reached its monthly request limit.", profile.plan_name),
         Some("tokens") => match window.as_deref() {
             Some("fiveHour") => format!("Your {} plan has reached its 5-hour credit limit.", profile.plan_name),
-            Some("weekly") => format!("Your {} plan has reached its weekly credit limit.", profile.plan_name),
-            _ => format!("Your {} plan has reached its monthly credit limit.", profile.plan_name),
+            Some("daily") => format!("Your {} plan has reached its daily credit limit.", profile.plan_name),
+            Some("monthly") => format!("Your {} plan has reached its monthly credit limit.", profile.plan_name),
+            _ => format!("Your {} plan has reached its current credit limit.", profile.plan_name),
         },
         Some("cost") => format!("Your {} plan has reached its monthly usage allowance.", profile.plan_name),
         _ => "Your Athelia plan has reached its current limit.".to_owned(),
@@ -648,7 +648,6 @@ fn window_label(window: &str) -> &'static str {
     match window {
         "fiveHour" => "5-hour window",
         "daily" => "Daily window",
-        "weekly" => "Weekly window",
         "monthly" => "Monthly window",
         _ => "Current window",
     }

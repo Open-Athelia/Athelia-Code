@@ -254,17 +254,20 @@ fn quota_from_offers(value: &Value) -> Result<QuotaView, String> {
     if !matches!(reason.as_str(), "requests" | "tokens" | "cost") {
         return Err(invalid());
     }
-    let window = text_field(value, "window", 16)?;
-    if !matches!(window.as_str(), "fiveHour" | "daily" | "weekly" | "monthly") {
-        return Err(invalid());
-    }
+    let raw_window = text_field(value, "window", 16)?;
+    let window = match raw_window.as_str() {
+        "fiveHour" | "daily" | "monthly" => Some(raw_window.clone()),
+        // Stale legacy field: ignore its window label but preserve the server denial.
+        "weekly" => None,
+        _ => return Err(invalid()),
+    };
     let resets_at_ms = optional_i64_nonneg(value, "resetsAt")?.ok_or_else(invalid)?;
     Ok(QuotaView {
         ok: false,
         code: Some(code),
         reason: Some(reason),
         resets_at_ms: Some(resets_at_ms),
-        window: Some(window),
+        window,
     })
 }
 

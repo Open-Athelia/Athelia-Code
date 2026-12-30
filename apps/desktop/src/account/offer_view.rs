@@ -310,8 +310,8 @@ pub(super) fn run_out_section(p: &Pal, offers: &OffersView, key_prefix: &str) ->
         let window = match offers.quota.window.as_deref() {
             Some("fiveHour") => "5-hour",
             Some("daily") => "Daily",
-            Some("weekly") => "Weekly",
-            _ => "Monthly",
+            Some("monthly") => "Monthly",
+            _ => "current",
         };
         let reason = match offers.quota.reason.as_deref() {
             Some("requests") => "request",

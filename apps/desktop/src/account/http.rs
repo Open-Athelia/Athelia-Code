@@ -421,8 +421,10 @@ pub(super) fn poll_device(origin: &str, device_code: &str) -> Result<PollOutcome
 }
 
 fn windows_from_limits(limits: &Value) -> Result<Vec<WindowView>, String> {
-    let mut windows = Vec::with_capacity(4);
-    for (label, base) in [("5-hour", "/windows/fiveHour"), ("Today", "/windows/daily"), ("This week", "/windows/weekly"), ("This month", "/windows/monthly")] {
+    // The account contract has only the rolling 5-hour, daily and monthly limits. A stale
+    // `windows.weekly` object from an older server is ignored: never required, displayed or enforced.
+    let mut windows = Vec::with_capacity(3);
+    for (label, base) in [("5-hour", "/windows/fiveHour"), ("Today", "/windows/daily"), ("This month", "/windows/monthly")] {
         let used = pointer_u64(limits, &format!("{base}/used"))?;
         let limit = pointer_u64(limits, &format!("{base}/limit"))?;
         let resets_at_ms = pointer_i64_nonneg(limits, &format!("{base}/resetsAt"))?;
@@ -572,7 +574,15 @@ pub(super) fn fetch_profile(endpoint: &Endpoint, web_origin: Option<&str>, token
         };
         let window = match quota_value.get("window") {
             Some(Value::Null) | None => None,
-            Some(v) => Some(v.as_str().filter(|s| matches!(*s, "fiveHour" | "daily" | "weekly" | "monthly")).ok_or_else(invalid_response)?.to_owned()),
+            Some(v) => {
+                let raw = v.as_str().ok_or_else(invalid_response)?;
+                match raw {
+                    "fiveHour" | "daily" | "monthly" => Some(raw.to_owned()),
+                    // Stale legacy field: ignore its window label but preserve the server denial.
+                    "weekly" => None,
+                    _ => return Err(invalid_response()),
+                }
+            }
         };
         QuotaView { ok: false, code: Some(quota_code), reason: Some(quota_reason), resets_at_ms, window }
     };
