@@ -1,8 +1,10 @@
 //! Off-UI-thread HTTP and OS credential-store work for Athelia account sign-in.
 //!
-//! The account API origin is explicit (`ATHELIA_ACCOUNT_URL`): HTTPS for any public host,
-//! loopback HTTP only for local development. Browser pages use the canonical API origin unless
-//! the independent `ATHELIA_ACCOUNT_WEB_ORIGIN` is configured. No production domain is assumed.
+//! The account API origin is explicit, with no assumed production or preview domain: runtime
+//! `ATHELIA_ACCOUNT_URL` wins, otherwise the validated compile-time `ATHELIA_DEFAULT_ACCOUNT_URL`
+//! only when the build was explicitly configured with one. Invalid values fail closed and an
+//! unconfigured build disables sign-in with local launch help. Browser pages use the canonical API
+//! origin unless the independent `ATHELIA_ACCOUNT_WEB_ORIGIN` is configured.
 //! Requests never follow redirects, use a short timeout, and run off the UI thread.
 //!
 //! The per-device credential is stored only in the native host namespace
@@ -112,11 +114,22 @@ pub(super) fn canonical_origin(raw: &str) -> Option<String> {
     Some(parsed.origin().ascii_serialization())
 }
 
-/// Validates and normalizes the explicit account API base origin. Returns `None` when unset or
-/// unsafe; UI then stays disabled/unavailable instead of guessing a domain.
+/// The account API origin: an explicit runtime `ATHELIA_ACCOUNT_URL` always wins (and fails
+/// closed when invalid); otherwise an explicitly configured compile-time
+/// `ATHELIA_DEFAULT_ACCOUNT_URL` is used. No domain is assumed: unset/invalid returns `None`, so
+/// sign-in stays disabled with local launch guidance.
 pub(super) fn configured_endpoint() -> Option<Endpoint> {
-    let raw = std::env::var(ACCOUNT_URL_ENV).ok()?;
+    let raw = match std::env::var_os(ACCOUNT_URL_ENV) {
+        Some(value) => value.to_str()?.to_owned(),
+        None => option_env!("ATHELIA_DEFAULT_ACCOUNT_URL")?.to_owned(),
+    };
     canonical_origin(&raw).map(|origin| Endpoint { origin })
+}
+
+/// Whether this process is using Rune's isolated in-memory credential store rather than the OS
+/// credential store (the local preview launcher sets `RUNE_CREDENTIALS=memory`).
+pub(super) fn memory_credentials_enabled() -> bool {
+    std::env::var_os("RUNE_CREDENTIALS").and_then(|value| value.to_str().map(str::to_owned)).as_deref() == Some("memory")
 }
 
 /// Trusted web origin for this API origin: an explicit valid `ATHELIA_ACCOUNT_WEB_ORIGIN`, or the
@@ -201,12 +214,12 @@ fn trusted_link(web_origin: Option<&str>, page: WebPage, response_path: &str) ->
     origin_path(origin, page.path())
 }
 
-fn agent(origin: &str) -> ureq::Agent {
+fn agent_with_timeout(origin: &str, timeout: Duration) -> ureq::Agent {
     let mut config = net_trust::agent_config_for(origin)
         .http_status_as_error(false)
         .max_redirects(0)
-        .timeout_connect(Some(Duration::from_secs(5)))
-        .timeout_global(Some(Duration::from_secs(10)));
+        .timeout_connect(Some(timeout.min(Duration::from_secs(5))))
+        .timeout_global(Some(timeout));
     if let Ok(url) = Url::parse(origin)
         && url.scheme() == "http"
         && url.host_str().is_some_and(loopback_host)
@@ -214,6 +227,10 @@ fn agent(origin: &str) -> ureq::Agent {
         config = config.proxy(None);
     }
     net_trust::build_agent(config.build())
+}
+
+fn agent(origin: &str) -> ureq::Agent {
+    agent_with_timeout(origin, Duration::from_secs(10))
 }
 
 fn safe_code(raw: &str) -> Option<String> {
@@ -232,12 +249,18 @@ pub(super) fn response_error(status: u16, body: &Value) -> String {
         .unwrap_or_else(|| format!("http_{status}"))
 }
 
-pub(super) fn send_json(origin: &str, method: &str, path: &str, bearer: Option<&str>, body: Option<Value>) -> Result<(u16, Value), String> {
+fn send_json_with_agent(
+    agent: &ureq::Agent,
+    origin: &str,
+    method: &str,
+    path: &str,
+    bearer: Option<&str>,
+    body: Option<Value>,
+) -> Result<(u16, Value), String> {
     if canonical_origin(origin).as_deref() != Some(origin) || !path.starts_with('/') || path.starts_with("//") {
         return Err("origin_unconfigured".to_owned());
     }
     let url = format!("{origin}{path}");
-    let agent = agent(origin);
     let mut request = if method == "POST" {
         let body = body.unwrap_or_else(|| json!({})).to_string();
         let mut req = agent.post(url.as_str()).header("Accept", "application/json").header("Content-Type", "application/json");
@@ -256,6 +279,11 @@ pub(super) fn send_json(origin: &str, method: &str, path: &str, bearer: Option<&
     let raw = request.body_mut().read_to_string().map_err(|_| "network_error".to_owned())?;
     let value = serde_json::from_str(&raw).unwrap_or(Value::Null);
     Ok((status, value))
+}
+
+pub(super) fn send_json(origin: &str, method: &str, path: &str, bearer: Option<&str>, body: Option<Value>) -> Result<(u16, Value), String> {
+    let agent = agent(origin);
+    send_json_with_agent(&agent, origin, method, path, bearer, body)
 }
 
 fn invalid_response() -> String {
@@ -584,13 +612,20 @@ pub(super) fn fetch_profile(endpoint: &Endpoint, web_origin: Option<&str>, token
 /// `401 invalid_device_credential` (already invalid) counts; a `404` or any other status is an
 /// error and never reported as successful revocation.
 pub(super) fn revoke_remote(endpoint: &Endpoint, token: &str) -> Result<RemoteRevoke, String> {
+    revoke_remote_with_timeout(endpoint, token, Duration::from_secs(10))
+}
+
+/// Same exact device-bound revoke as [`revoke_remote`], with a bounded timeout for best-effort
+/// cleanup on normal app quit. Never retries or targets anything other than this exact token.
+pub(super) fn revoke_remote_with_timeout(endpoint: &Endpoint, token: &str, timeout: Duration) -> Result<RemoteRevoke, String> {
     if canonical_origin(&endpoint.origin).as_deref() != Some(endpoint.origin.as_str()) {
         return Err("origin_unconfigured".to_owned());
     }
     if !valid_device_token(token) {
         return Err("invalid_device_credential".to_owned());
     }
-    let (status, value) = send_json(&endpoint.origin, "POST", "/api/device/revoke", Some(token), Some(json!({})))?;
+    let agent = agent_with_timeout(&endpoint.origin, timeout);
+    let (status, value) = send_json_with_agent(&agent, &endpoint.origin, "POST", "/api/device/revoke", Some(token), Some(json!({})))?;
     match status {
         204 => Ok(RemoteRevoke::Revoked),
         401 => Ok(RemoteRevoke::AlreadyInvalid),

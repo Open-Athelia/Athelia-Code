@@ -573,7 +573,7 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
         let (actual, reached, start_err) = match sidecar_result {
             Some(Ok(actual)) => (actual, true, None),
             Some(Err(err)) => {
-                // Fall back to a single non-waiting check of `:4096` in case a plain server is up.
+                // Fall back to a single non-waiting check of the app-owned registration only.
                 let (actual, reached) = probe(&server, discover_local, Duration::ZERO, registered_up);
                 (actual, reached, Some(err))
             }

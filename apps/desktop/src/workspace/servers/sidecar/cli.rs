@@ -4,9 +4,9 @@
 //!
 //! When a bundled opencode-cli is shipped alongside the app, it is resolved, version-checked,
 //! and atomically staged into <data>/cli/<version>-<arch>/ identically to official Desktop.
-//! Until release packaging bundles opencode-cli, resolution falls back cleanly to the user's
-//! installed opencode binary (on PATH / login-shell PATH, ~/.opencode/bin,
-//! ~/.bun/bin, ~/.local/bin) or official OpenCode Desktop's staged/bundled CLI.
+//! Normal launches are bundled-only and fail closed when it is missing: Athelia must never adopt
+//! a user's installed opencode binary or official OpenCode Desktop's staged/bundled CLI. Debug
+//! builds may opt into that fallback explicitly with `OPENCODE_DESKTOP_ALLOW_SYSTEM_CLI=1`.
 
 #![forbid(unsafe_code)]
 
@@ -21,7 +21,7 @@ use opencode_servers::sidecar::ConnectMode;
 
 /// Canonical internal error returned when no OpenCode CLI executable can be resolved.
 pub(super) const ERR_CLI_NOT_FOUND: &str =
-    "OpenCode CLI executable not found. Install OpenCode or run opencode serve --service.";
+    "Bundled OpenCode CLI executable not found. Keep opencode-cli next to Athelia or re-extract the package.";
 
 /// The first --version after an update can take several seconds while antivirus scans it
 /// (desktop-cli.ts:17).
@@ -118,7 +118,7 @@ pub(super) fn resolve_fast(env: &BTreeMap<String, String>, isolated: bool) -> Op
     if let Some(bundled) = find_bundled_cli(isolated) {
         return Some(vec![bundled.to_string_lossy().into_owned()]);
     }
-    find_system_or_official_cli(env)
+    allow_system_or_official_cli().then(|| find_system_or_official_cli(env)).flatten()
 }
 
 /// Fast non-spawning CLI version lookup for `Server.Version()`: returns the cached resolved
@@ -157,6 +157,12 @@ fn build_channel() -> &'static str {
 
 fn packaged() -> bool {
     !cfg!(debug_assertions)
+}
+
+/// Debug-only explicit escape hatch for developing against an installed CLI. Normal launches
+/// (including debug preview builds) resolve only the bundled `opencode-cli` and fail closed.
+fn allow_system_or_official_cli() -> bool {
+    !packaged() && std::env::var_os("OPENCODE_DESKTOP_ALLOW_SYSTEM_CLI").is_some_and(|v| v == "1")
 }
 
 fn executable_name() -> &'static str {
@@ -295,8 +301,11 @@ fn resolve_uncached(env: &BTreeMap<String, String>, isolated: bool) -> Result<Re
         });
     }
 
-    // 3. System-installed opencode CLI or official OpenCode Desktop's CLI.
-    if let Some(command) = find_system_or_official_cli(env) {
+    // 3. Debug-only opt-in: system-installed opencode CLI or official OpenCode Desktop's CLI.
+    // Packaged and normal preview launches never fall back outside the bundled CLI.
+    if allow_system_or_official_cli()
+        && let Some(command) = find_system_or_official_cli(env)
+    {
         return Ok(ResolvedCli { version: None, command, staged_binary: None, bundled: false });
     }
 

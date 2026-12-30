@@ -114,7 +114,11 @@ fn summarize(account: &super::Account, configured: bool) -> Summary {
         },
         State::SigningOut { .. } => Summary {
             label: t!("rune.athelia.account.signing_out").to_owned(),
-            detail: t!("rune.athelia.account.summary_signing_out").to_owned(),
+            detail: if http::memory_credentials_enabled() {
+                t!("rune.athelia.account.summary_signing_out_preview").to_owned()
+            } else {
+                t!("rune.athelia.account.summary_signing_out").to_owned()
+            },
             tone: Tone::Warning,
         },
         State::Failing { message } => Summary {
@@ -481,7 +485,11 @@ fn profile_view(s: &App, p: &Pal, profile: &super::model::Profile, notice: Optio
             .child(action_button(
                 p,
                 "athelia-account-signout",
-                t!("rune.athelia.account.sign_out_local").to_owned(),
+                if http::memory_credentials_enabled() {
+                    t!("rune.athelia.account.sign_out_preview").to_owned()
+                } else {
+                    t!("rune.athelia.account.sign_out_local").to_owned()
+                },
                 false,
                 false,
                 |s, tx| super::sign_out_local(s, tx),
@@ -562,7 +570,7 @@ pub(crate) fn section(s: &App, p: &Pal) -> El {
                     .child(action_button(
                         p,
                         "athelia-account-signin",
-                        "Continue in browser".to_owned(),
+                        t!("rune.athelia.account.sign_in_browser").to_owned(),
                         true,
                         !configured,
                         |s, tx| crate::account::inference::continue_connect(s, tx),
@@ -587,7 +595,7 @@ pub(crate) fn section(s: &App, p: &Pal) -> El {
             .key("athelia-account-waiting")
             .w_full()
             .gap(10.0)
-            .child(text("Continue in your browser").font(BODY).color(p.text).wrap())
+            .child(text("Finish signing in in your browser").font(BODY).color(p.text).wrap())
             .child(
                 text("Finish sign-in and consent in your browser. This window continues automatically; no code needs to be typed or copied.")
                     .font(SMALL)
@@ -631,7 +639,7 @@ pub(crate) fn section(s: &App, p: &Pal) -> El {
                     .child(action_button(
                         p,
                         "athelia-account-retry",
-                        "Continue in browser".to_owned(),
+                        t!("rune.athelia.account.sign_in_browser").to_owned(),
                         true,
                         !configured,
                         |s, tx| crate::account::inference::continue_connect(s, tx),
@@ -667,7 +675,11 @@ pub(crate) fn section(s: &App, p: &Pal) -> El {
         .child(content)
         .child(crate::account::inference::settings_section(s, p))
         .child(
-            text(t!("rune.athelia.account.storage_note"))
+            text(if http::memory_credentials_enabled() {
+                t!("rune.athelia.account.storage_note_memory").to_owned()
+            } else {
+                t!("rune.athelia.account.storage_note").to_owned()
+            })
                 .font(SMALL)
                 .color(p.faint)
                 .wrap()

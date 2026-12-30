@@ -9,12 +9,33 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde_json::Value;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::client::DEFAULT_SERVER;
 use crate::client::Server;
+
+/// Athelia-owned state/config roots for discovery. When set (native desktop sidecar), clients
+/// read only these paths and never fall back to a host OpenCode registration or `:4096`.
+#[derive(Clone, Debug)]
+pub struct ScopedRoots {
+    pub state: PathBuf,
+    pub config_dir: PathBuf,
+}
+
+static SCOPED_ROOTS: OnceLock<ScopedRoots> = OnceLock::new();
+
+/// Restricts local-service discovery to app-owned roots. Intended to be called once at startup
+/// before the first discovery/probe; repeated calls with different roots are ignored.
+pub fn set_scoped_roots(state: PathBuf, config_dir: PathBuf) -> bool {
+    SCOPED_ROOTS.set(ScopedRoots { state, config_dir }).is_ok()
+}
+
+pub fn has_scoped_roots() -> bool {
+    SCOPED_ROOTS.get().is_some()
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct LocalService {
@@ -61,11 +82,17 @@ pub fn parse_service_json(text: &str) -> Option<LocalService> {
 
 /// The files to try, in order, from an environment lookup (see the module docs).
 fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local");
+    let registration = if local { "service-local.json" } else { "service.json" };
+    if let Some(scope) = SCOPED_ROOTS.get() {
+        return vec![
+            scope.state.join("opencode").join(registration),
+            scope.config_dir.join(registration),
+        ];
+    }
     let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = rune_core::dirs::home_from(&var);
     let xdg = |k: &str, fallback: &[&str]| set(k).or_else(|| Some(fallback.iter().fold(home.clone()?, |p, part| p.join(part))));
-    let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|c| c == "local");
-    let registration = if local { "service-local.json" } else { "service.json" };
     [
         xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration)),
         set("OPENCODE_CONFIG_DIR").map(|d| d.join("service.json")),
@@ -168,6 +195,19 @@ fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<L
     // `packages/client/src/service-probe.ts:39-90`), never preferring an unauthenticated or 401
     // server on `:4096` ahead of a registered service that answers with its credentials.
     let reg = svc.as_ref().map(|s| candidate_for_service(s, default.media_refs));
+    // Scoped desktop mode: only the app-owned registration is eligible; never try `:4096` or any
+    // host OpenCode endpoint. A missing registration probes a closed loopback placeholder so the
+    // caller waits for the managed sidecar instead.
+    if SCOPED_ROOTS.get().is_some() {
+        let reg_up = reg.as_ref().is_some_and(|candidate| registered_up.unwrap_or_else(|| candidate.reachable()));
+        if let Some(candidate) = &reg {
+            if reg_up && answers(candidate) {
+                return (candidate.clone(), Some(true));
+            }
+            return (candidate.clone(), Some(reg_up));
+        }
+        return (Server::anonymous("http://127.0.0.1:0"), Some(false));
+    }
     // Each address is tried once. Where nothing listens a try costs its whole 250 ms on Windows
     // (`Server::reachable`), and each address was tried twice here and once more by the caller:
     // a launch with no server running learned so after three of them (790 ms).

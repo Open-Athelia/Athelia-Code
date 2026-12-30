@@ -36,31 +36,140 @@ fn strip_appimage_env(env: &mut BTreeMap<String, String>) {
     }
 }
 
+/// Athelia-owned directories for the managed OpenCode sidecar. Keeping state, data, cache and
+/// config under the desktop app's data directory prevents the sidecar from reading or writing an
+/// installed OpenCode service's registration, database, auth or config.
+#[derive(Clone, Debug)]
+pub(super) struct ScopedDirs {
+    pub(super) state: PathBuf,
+    pub(super) data: PathBuf,
+    pub(super) cache: PathBuf,
+    pub(super) config: PathBuf,
+    pub(super) config_dir: PathBuf,
+}
+
+pub(super) fn scoped_dirs() -> Option<ScopedDirs> {
+    let root = crate::dirs::data()?.join("sidecar");
+    Some(ScopedDirs {
+        state: root.join("state"),
+        data: root.join("data"),
+        cache: root.join("cache"),
+        config_dir: root.join("config").join("opencode"),
+        config: root.join("config"),
+    })
+}
+
+fn remove_key(env: &mut BTreeMap<String, String>, key: &str) {
+    #[cfg(windows)]
+    env.retain(|existing, _| !existing.eq_ignore_ascii_case(key));
+    #[cfg(not(windows))]
+    {
+        let _ = env.remove(key);
+    }
+}
+
+fn set_key(env: &mut BTreeMap<String, String>, key: &str, value: impl Into<String>) {
+    remove_key(env, key);
+    env.insert(key.to_owned(), value.into());
+}
+
+/// Host OpenCode service/config/credential environment that must never steer a packaged managed
+/// sidecar into another installation's state or credentials.
+const HOST_OPENCODE_ENV: &[&str] = &[
+    "XDG_STATE_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "OPENCODE_CONFIG_DIR",
+    "OPENCODE_CONFIG",
+    "OPENCODE_CONFIG_CONTENT",
+    "OPENCODE_DB",
+    "OPENCODE_SERVER_URL",
+    "OPENCODE_SERVER_PASSWORD",
+    "OPENCODE_PASSWORD",
+    "OPENCODE_API_KEY",
+    "OPENCODE_MODELS_PATH",
+    "OPENCODE_MODELS_URL",
+    "OPENCODE_DISABLE_MODELS_FETCH",
+    "OPENCODE_DISABLE_AUTOUPDATE",
+    "OPENCODE_TEST_HOME",
+    "OPENCODE_PTY_HANDOFF",
+];
+
+fn strip_host_opencode_env(env: &mut BTreeMap<String, String>) {
+    for key in HOST_OPENCODE_ENV {
+        remove_key(env, key);
+    }
+}
+
+fn apply_scoped_roots(env: &mut BTreeMap<String, String>) -> bool {
+    let Some(dirs) = scoped_dirs() else { return false };
+    set_key(env, "XDG_STATE_HOME", dirs.state.to_string_lossy().into_owned());
+    set_key(env, "XDG_DATA_HOME", dirs.data.to_string_lossy().into_owned());
+    set_key(env, "XDG_CACHE_HOME", dirs.cache.to_string_lossy().into_owned());
+    set_key(env, "XDG_CONFIG_HOME", dirs.config.to_string_lossy().into_owned());
+    set_key(env, "OPENCODE_CONFIG_DIR", dirs.config_dir.to_string_lossy().into_owned());
+    // Athelia supplies its own provider catalogue through the managed sidecar environment; do not
+    // let the CLI fetch external model metadata or update itself on its own.
+    set_key(env, "OPENCODE_DISABLE_MODELS_FETCH", "1");
+    set_key(env, "OPENCODE_MODELS_URL", "http://127.0.0.1:9/");
+    set_key(env, "OPENCODE_DISABLE_AUTOUPDATE", "1");
+    true
+}
+
+/// Rejects host OpenCode service discovery in normal launches: local-service probes may only read
+/// Athelia's app-owned registration/config roots. Debug `OPENCODE_DESKTOP_REUSE_SERVER=1` keeps
+/// its explicit development behavior.
+pub(crate) fn configure_local_service_scope() {
+    let (reuse, _) = super::server_flags();
+    if reuse {
+        return;
+    }
+    if let Some(dirs) = scoped_dirs() {
+        let _ = opencode_kit::local_service::set_scoped_roots(dirs.state, dirs.config_dir);
+    }
+}
+
 /// Builds the full environment map for spawning `opencode serve --service`, matching official
+pub(super) fn lookup_env(env: Option<&BTreeMap<String, String>>, key: &str) -> Option<std::ffi::OsString> {
+    let Some(map) = env else {
+        return std::env::var_os(key);
+    };
+    map.get(key)
+        .or_else(|| {
+            if cfg!(windows) {
+                map.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v)
+            } else {
+                None
+            }
+        })
+        .map(std::ffi::OsString::from)
+}
+
 /// Desktop's `preferApplicationEnvironment` + `ensureLoopbackNoProxy` + AppImage env stripping
 /// (`packages/desktop/src/main/lifecycle/environment.ts:49-60,136-147`,
 /// `packages/client/src/service-contender.ts:13-25`, `opencode#67594`).
-pub(super) fn service_env(isolated: bool) -> BTreeMap<String, String> {
+pub(super) fn service_env(scoped: bool) -> BTreeMap<String, String> {
     let mut env = utf8_env_vars();
     strip_appimage_env(&mut env);
     #[cfg(unix)]
     if let Some(shell_env) = SHELL_ENV.get_or_init(load_unix_shell_env) {
         apply_unix_shell_env(&mut env, shell_env);
     }
-    apply_service_overrides(&mut env, isolated);
+    apply_service_overrides(&mut env, scoped);
     env
 }
 
 /// Same as [`service_env`], but on Unix only merges the login-shell environment if it has already
 /// been probed so quitting the app never blocks on a shell subprocess.
-pub(super) fn cached_service_env(isolated: bool) -> BTreeMap<String, String> {
+pub(super) fn cached_service_env(scoped: bool) -> BTreeMap<String, String> {
     let mut env = utf8_env_vars();
     strip_appimage_env(&mut env);
     #[cfg(unix)]
     if let Some(Some(shell_env)) = SHELL_ENV.get() {
         apply_unix_shell_env(&mut env, shell_env);
     }
-    apply_service_overrides(&mut env, isolated);
+    apply_service_overrides(&mut env, scoped);
     env
 }
 
@@ -76,13 +185,14 @@ fn apply_unix_shell_env(env: &mut BTreeMap<String, String>, shell_env: &BTreeMap
     }
 }
 
-fn apply_service_overrides(env: &mut BTreeMap<String, String>, isolated: bool) {
-    env.insert("OPENCODE_EXPERIMENTAL_ICON_DISCOVERY".into(), "true".into());
-    env.insert("OPENCODE_EXPERIMENTAL_FILEWATCHER".into(), "true".into());
-    env.insert("OPENCODE_CLIENT".into(), "desktop".into());
+fn apply_service_overrides(env: &mut BTreeMap<String, String>, scoped: bool) {
+    set_key(env, "OPENCODE_EXPERIMENTAL_ICON_DISCOVERY", "true");
+    set_key(env, "OPENCODE_EXPERIMENTAL_FILEWATCHER", "true");
+    set_key(env, "OPENCODE_CLIENT", "desktop");
 
-    if isolated && let Some(data) = crate::dirs::data() {
-        env.insert("XDG_STATE_HOME".into(), data.to_string_lossy().into_owned());
+    if scoped {
+        strip_host_opencode_env(env);
+        let _ = apply_scoped_roots(env);
     }
 
     apply_loopback_no_proxy(env);
@@ -176,6 +286,28 @@ pub(super) fn saved_service_env(
     Some(saved)
 }
 
+/// Identity/path variables a saved service env must not override in scoped mode. Saved env is
+/// meant for startup settings such as `NODE_EXTRA_CA_CERTS`, not for relocating the sidecar's
+/// state, config, database or credentials.
+const SAVED_ENV_BLOCKED: &[&str] = &["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
+
+fn saved_env_allowed(key: &str, scoped: bool) -> bool {
+    if key.is_empty() {
+        return false;
+    }
+    if !scoped {
+        return true;
+    }
+    let blocked = HOST_OPENCODE_ENV.iter().chain(SAVED_ENV_BLOCKED.iter()).any(|candidate| {
+        if cfg!(windows) {
+            key.eq_ignore_ascii_case(candidate)
+        } else {
+            key == *candidate
+        }
+    });
+    !blocked
+}
+
 /// Merges saved service environment variables into `env` for spawning `opencode serve --service`.
 /// Bun reads startup variables such as `NODE_EXTRA_CA_CERTS` only when the process starts, so
 /// they must be present in the spawn environment
@@ -183,11 +315,21 @@ pub(super) fn saved_service_env(
 pub(super) fn apply_saved_service_env(
     env: &mut BTreeMap<String, String>,
     saved: BTreeMap<String, String>,
+    scoped: bool,
 ) {
     for (k, v) in saved {
-        #[cfg(windows)]
-        env.retain(|existing, _| !existing.eq_ignore_ascii_case(&k));
+        if !saved_env_allowed(&k, scoped) {
+            continue;
+        }
+        remove_key(env, &k);
         env.insert(k, v);
+    }
+    if scoped {
+        strip_host_opencode_env(env);
+        for key in SAVED_ENV_BLOCKED {
+            remove_key(env, key);
+        }
+        let _ = apply_scoped_roots(env);
     }
     // Keep loopback bypasses intact if the saved env also overrides NO_PROXY / no_proxy.
     apply_loopback_no_proxy(env);

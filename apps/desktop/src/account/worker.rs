@@ -5,6 +5,13 @@ use super::model::{CredentialIdentity, Profile};
 use super::ownership::{live_clear_if, live_set, GrantGuard};
 use super::RevokeSuccess;
 
+pub(super) struct SignOutSuccess {
+    pub(super) local_removed: bool,
+    /// `Some` only for temporary memory-only preview sign-out, where the exact bound device is
+    /// revoked server-side before local removal. `None` preserves durable local-only sign-out.
+    pub(super) remote: Option<RemoteRevoke>,
+}
+
 pub(super) fn restore_grant(store: &Credentials, endpoint: &Endpoint) -> Result<Option<Profile>, String> {
     if !http::endpoint_is_current(endpoint) {
         return Err("origin_changed".to_owned());
@@ -122,19 +129,49 @@ pub(super) fn revoke_grant(store: &Credentials, identity: &CredentialIdentity) -
     Ok(RevokeSuccess { already_invalid: matches!(remote, RemoteRevoke::AlreadyInvalid), local_removed })
 }
 
-pub(super) fn sign_out_grant(store: &Credentials, identity: &CredentialIdentity) -> Result<bool, String> {
+pub(super) fn sign_out_grant(store: &Credentials, identity: &CredentialIdentity) -> Result<SignOutSuccess, String> {
+    if http::memory_credentials_enabled() {
+        return sign_out_preview_grant(store, identity);
+    }
+    let local_removed = match http::load_credential(store, &identity.origin)? {
+        None => {
+            live_clear_if(identity);
+            true
+        }
+        Some(record) if record.matches(identity) => match http::delete_credential_if_matches(store, identity, record.token())? {
+            CredentialDelete::Deleted | CredentialDelete::Missing => {
+                live_clear_if(identity);
+                true
+            }
+            CredentialDelete::Mismatch => return Err("credential_changed".to_owned()),
+        },
+        Some(_) => return Err("credential_changed".to_owned()),
+    };
+    Ok(SignOutSuccess { local_removed, remote: None })
+}
+
+/// Temporary memory-only preview: the local credential disappears on exit, so an explicit sign-out
+/// must also revoke this exact bound device credential (the site cascades its device-bound
+/// inference key). The server is called with only this stored, identity-matched token before the
+/// local copy is removed; on offline/HTTP failure the error is returned without deleting local
+/// state or claiming success. Durable mode keeps its local-only sign-out semantics above.
+fn sign_out_preview_grant(store: &Credentials, identity: &CredentialIdentity) -> Result<SignOutSuccess, String> {
     let Some(record) = http::load_credential(store, &identity.origin)? else {
         live_clear_if(identity);
-        return Ok(true);
+        return Ok(SignOutSuccess { local_removed: true, remote: None });
     };
     if !record.matches(identity) {
         return Err("credential_changed".to_owned());
     }
-    match http::delete_credential_if_matches(store, identity, record.token())? {
-        CredentialDelete::Deleted | CredentialDelete::Missing => {
+    let endpoint = Endpoint { origin: identity.origin.clone() };
+    let remote = http::revoke_remote(&endpoint, record.token())?;
+    let local_removed = match http::delete_credential_if_matches(store, identity, record.token()) {
+        Ok(CredentialDelete::Deleted | CredentialDelete::Missing) => {
             live_clear_if(identity);
-            Ok(true)
+            true
         }
-        CredentialDelete::Mismatch => Err("credential_changed".to_owned()),
-    }
+        Ok(CredentialDelete::Mismatch) => return Err("credential_changed".to_owned()),
+        Err(_) => false,
+    };
+    Ok(SignOutSuccess { local_removed, remote: Some(remote) })
 }

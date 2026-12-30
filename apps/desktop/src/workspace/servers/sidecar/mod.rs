@@ -36,7 +36,9 @@ use opencode_servers::sidecar::{self as machine, ConnectMode, Effect, Event, Rep
 use rune::machine::Attempt;
 
 pub(crate) use reload::{ReloadOutcome, login_env, provider_injection_supported, reload_provider};
+pub(crate) use shell_env::configure_local_service_scope;
 pub(crate) use version_notice::VERSION_NOTICE;
+use shell_env::lookup_env;
 
 /// How `ensure_service` enforces the bundled CLI version requirement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +112,7 @@ pub fn start() {
     if !managed() {
         return;
     }
+    configure_local_service_scope();
     if let Some(m) = MANAGER.get() {
         let mut connects: Vec<(Attempt, ConnectMode)> = Vec::new();
         let cancel = {
@@ -166,13 +169,13 @@ pub fn disable() {
             wake_all();
         }
     }
-    let (reuse, isolated) = server_flags();
+    let (reuse, _) = server_flags();
     // Never stop a reused development server (`background-service.ts:123`).
     if reuse {
         return;
     }
-    let env = shell_env::cached_service_env(isolated);
-    let Some(file) = registration_file(false, isolated, Some(&env)) else { return };
+    let env = shell_env::cached_service_env(true);
+    let Some(file) = registration_file(false, Some(&env)) else { return };
     let _ = std::thread::Builder::new().name("opencode-sidecar-stop".into()).spawn(move || {
         let _guard = STOP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !super::local_server_disabled() {
@@ -202,12 +205,11 @@ pub fn reconnect_with_tokens() -> Result<(Server, (u64, u64)), String> {
 }
 
 /// Resolves the OpenCode CLI command and service environment identically to [`ensure_service`]:
-/// bundled/staged `opencode-cli` first, then login-shell `PATH`, standard install locations, and
-/// official Desktop's CLI (mirroring official Desktop's `ctx.cli` in
-/// `packages/gui-plugins/src/pairing/main.ts:76-81`).
+/// the bundled/staged `opencode-cli` only (fail-closed when absent; system/official fallback is
+/// a debug-only explicit development opt-in).
 pub fn resolve_cli_command() -> (Option<Vec<String>>, BTreeMap<String, String>) {
-    let (_, isolated) = server_flags();
-    let env = shell_env::service_env(isolated);
+    let (reuse, isolated) = server_flags();
+    let env = shell_env::service_env(!reuse);
     let command = cli::resolve(&env, isolated).ok().map(|c| c.command).filter(|c| !c.is_empty());
     (command, env)
 }
@@ -215,8 +217,8 @@ pub fn resolve_cli_command() -> (Option<Vec<String>>, BTreeMap<String, String>) 
 /// Non-blocking CLI command resolution for `App:CliCommand()`: uses the cached resolved CLI or
 /// fast path lookup without spawning `--version` on the UI thread.
 pub fn cached_cli_command() -> Option<Vec<String>> {
-    let (_, isolated) = server_flags();
-    let env = shell_env::service_env(isolated);
+    let (reuse, isolated) = server_flags();
+    let env = shell_env::service_env(!reuse);
     cli::resolve_fast(&env, isolated).filter(|c| !c.is_empty())
 }
 
@@ -390,13 +392,13 @@ pub fn shutdown_on_quit(stop_service: bool) {
     if !stop_service || !managed() {
         return;
     }
-    let (reuse, isolated) = server_flags();
+    let (reuse, _) = server_flags();
     // A reused development server belongs to whoever started it (`background-service.ts:123`).
     if reuse {
         return;
     }
-    let env = shell_env::cached_service_env(isolated);
-    let Some(file) = registration_file(false, isolated, Some(&env)) else { return };
+    let env = shell_env::cached_service_env(true);
+    let Some(file) = registration_file(false, Some(&env)) else { return };
     if let Err(err) = service::stop(&file, service::PtyMode::Clear, service::QUIT_TIMING) {
         eprintln!("opencode-rune: failed to stop local background service on quit: {err}");
     }
@@ -631,8 +633,8 @@ fn spawn_verify(attempt: Attempt, cancel: Arc<AtomicBool>) {
 /// background-service.ts:44-50).
 fn probe_initial() -> Option<ConnectedService> {
     let (reuse, isolated) = server_flags();
-    let file = registration_file(reuse, isolated, None)?;
-    let required = if reuse || isolated { None } else { cli::bundled_probe_version() };
+    let file = registration_file(reuse, None)?;
+    let required = if reuse { None } else { cli::bundled_probe_version() };
     let found = service::discover(&file, required.as_deref())?;
     let password = found.endpoint.password.filter(|p| !p.is_empty())?;
     let origin = service::normalize_origin(&found.endpoint.url)?;
@@ -656,22 +658,7 @@ fn server_flags() -> (bool, bool) {
     (reuse, isolated)
 }
 
-fn lookup_env(env: Option<&BTreeMap<String, String>>, key: &str) -> Option<std::ffi::OsString> {
-    let Some(map) = env else {
-        return std::env::var_os(key);
-    };
-    map.get(key)
-        .or_else(|| {
-            if cfg!(windows) {
-                map.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v)
-            } else {
-                None
-            }
-        })
-        .map(std::ffi::OsString::from)
-}
-
-fn registration_file(reuse: bool, isolated: bool, env: Option<&BTreeMap<String, String>>) -> Option<PathBuf> {
+fn registration_file(reuse: bool, env: Option<&BTreeMap<String, String>>) -> Option<PathBuf> {
     let var = |k: &str| lookup_env(env, k);
     if reuse {
         if let Some(custom) = var("OPENCODE_DESKTOP_REUSE_SERVICE_FILE").filter(|v| !v.is_empty()) {
@@ -679,7 +666,9 @@ fn registration_file(reuse: bool, isolated: bool, env: Option<&BTreeMap<String, 
         }
         return service::state_dir_with(var).map(|d| d.join("opencode").join("service.json"));
     }
-    let state = if isolated { crate::dirs::data()? } else { service::state_dir_with(var)? };
+    // Normal managed sidecars always register under Athelia's app-owned state root; never the
+    // user's shared `~/.local/state/opencode/service.json` (which an installed OpenCode may own).
+    let state = shell_env::scoped_dirs()?.state;
     let local = var("OPENCODE_DESKTOP_SERVER_CHANNEL").is_some_and(|v| v == "local");
     let name = if local { "service-local.json" } else { "service.json" };
     Some(state.join("opencode").join(name))
@@ -688,10 +677,11 @@ fn registration_file(reuse: bool, isolated: bool, env: Option<&BTreeMap<String, 
 /// BackgroundService.ensure (packages/desktop/src/main/service/background-service.ts:52-156).
 fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBool) -> Result<ConnectedService, String> {
     let (reuse, isolated) = server_flags();
-    let mut env = shell_env::service_env(isolated);
+    let scoped = !reuse;
+    let mut env = shell_env::service_env(scoped);
     let resolved = cli::resolve(&env, isolated)?;
-    let file =
-        registration_file(reuse, isolated, Some(&env)).ok_or_else(|| "Could not resolve service registration path".to_owned())?;
+    let file = registration_file(reuse, Some(&env))
+        .ok_or_else(|| "Could not resolve service registration path".to_owned())?;
     if let Some(saved) = shell_env::saved_service_env(&file, &env)
         && !saved.is_empty()
     {
@@ -700,7 +690,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
             "opencode-rune: applying saved background service env keys: {}",
             keys.join(", ")
         );
-        shell_env::apply_saved_service_env(&mut env, saved);
+        shell_env::apply_saved_service_env(&mut env, saved, scoped);
     }
     // Host-owned IEF server plugin: additive to the existing config content and
     // only for a service this desktop spawns. An already-running service is not
@@ -732,13 +722,13 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
     let mut command = resolved.command.clone();
     command.push("serve".into());
     command.push("--service".into());
-    if isolated {
-        // 0x0c0c = 3084 (background-service.ts:67): fixed port prevents two isolated servers
-        // from booting against the same database.
+    if scoped {
+        // Athelia's managed sidecar is always loopback-only on an OS-assigned ephemeral port:
+        // never wildcard-bind and never collide with an installed OpenCode service on its port.
         command.push("--hostname".into());
-        command.push("0.0.0.0".into());
+        command.push("127.0.0.1".into());
         command.push("--port".into());
-        command.push(0x0c0c_u16.to_string());
+        command.push("0".into());
     }
 
     let run = |req_version: Option<&str>| {

@@ -16,10 +16,12 @@ mod model;
 mod offer_view;
 mod offers;
 mod ownership;
+mod preview;
 mod tick;
 mod view;
 mod worker;
 
+pub(crate) use preview::revoke_preview_device_on_quit;
 pub(crate) use view::{CARD_KEY, Summary, section, summary};
 
 use std::time::Duration;
@@ -32,7 +34,8 @@ use crate::App;
 use http::{CredentialDelete, Credentials, Endpoint, RemoteRevoke};
 use model::{CredentialIdentity, DeviceFlow, PollOutcome, Profile, SignedOutReason};
 use ownership::{GrantGuard, live_clear_if, live_matches, live_set};
-use worker::{complete_grant, refresh_grant, restore_grant, revoke_grant, sign_out_grant};
+use preview::friendly_error;
+use worker::{SignOutSuccess, complete_grant, refresh_grant, restore_grant, revoke_grant, sign_out_grant};
 
 static ACCOUNT_SLOT: Slot<Account> = Slot::new();
 
@@ -112,34 +115,13 @@ enum Event {
     CompleteResult { id: u64, result: Result<Profile, String>, guard: Option<GrantGuard> },
     RefreshResult { id: u64, result: Result<Profile, String> },
     RevokeResult { id: u64, result: Result<RevokeSuccess, String> },
-    SignOutResult { id: u64, result: Result<bool, String> },
+    SignOutResult { id: u64, result: Result<SignOutSuccess, String> },
 }
 
 enum Effect {
     Run(Action),
     OpenBrowser(String),
     WakeAtMs(i64),
-}
-
-fn friendly_error(code: &str) -> String {
-    match code {
-        "network_error" => "Could not reach the Athelia account server. Check your connection and try again.".to_owned(),
-        "account_not_configured" | "origin_unconfigured" | "oauth_not_configured" => {
-            "Browser sign-in needs an explicit trusted Athelia account address configured for this app and server.".to_owned()
-        }
-        "origin_changed" => "The configured Athelia account server changed. Sign in again.".to_owned(),
-        "untrusted_browser_target" => "The configured account web address did not match the server's sign-in page. Check both app and server account origin settings.".to_owned(),
-        "invalid_device_credential" => "The saved sign-in is no longer valid. Sign in again.".to_owned(),
-        "credential_changed" => "The saved sign-in changed in another window. This view was signed out without changing the newer credential.".to_owned(),
-        "credential_already_present" => "A sign-in is already saved for this Athelia account server. Sign out or revoke it before signing in again.".to_owned(),
-        "stored_credential_invalid" => "The saved sign-in for this account server could not be read. Remove it in your system credential settings before signing in again.".to_owned(),
-        "credential_storage_unavailable" => "This system's protected credential storage is unavailable, so no credential was saved.".to_owned(),
-        "invalid_account_response" => "The Athelia account server returned an unexpected response. No account values were shown.".to_owned(),
-        "account_exists" => "An account already uses that email. Sign in with the existing method; accounts are not merged automatically.".to_owned(),
-        "access_denied" => "Sign-in was denied.".to_owned(),
-        "local_broker_unavailable" | "task_unavailable" => "The account operation could not be started. Try again.".to_owned(),
-        _ => format!("The Athelia account request failed ({code})."),
-    }
 }
 
 fn config_matches(origin: &str, web_origin: &str) -> bool {
@@ -468,28 +450,66 @@ fn step(account: &mut Account, event: Event) -> Effects<Effect> {
                 _ => return Effects::none(),
             };
             account.state = match result {
-                Ok(true) => {
-                    live_clear_if(&profile.identity);
-                    State::SignedOut {
-                        reason: SignedOutReason::SignedOut,
-                        notice: Some("Signed out on this computer. Revoke the device credential to invalidate it on the server.".to_owned()),
+                Ok(SignOutSuccess { local_removed, remote }) => match (remote, local_removed) {
+                    (Some(RemoteRevoke::Revoked), true) => {
+                        live_clear_if(&profile.identity);
+                        State::SignedOut {
+                            reason: SignedOutReason::Revoked,
+                            notice: Some("Preview device revoked and signed out on this computer.".to_owned()),
+                        }
                     }
-                }
-                Ok(false) if http::origin_is_current(&profile.identity.origin) && live_matches(&profile.identity) => State::SignedIn {
-                    profile,
-                    notice: Some("Could not remove the saved credential from protected storage.".to_owned()),
+                    (Some(RemoteRevoke::Revoked), false) => {
+                        live_clear_if(&profile.identity);
+                        State::SignedOut {
+                            reason: SignedOutReason::Revoked,
+                            notice: Some("Preview device revoked on the server, but the local preview credential could not be removed. Restart Athelia to discard it.".to_owned()),
+                        }
+                    }
+                    (Some(RemoteRevoke::AlreadyInvalid), true) => {
+                        live_clear_if(&profile.identity);
+                        State::SignedOut {
+                            reason: SignedOutReason::Revoked,
+                            notice: Some("The preview device was already invalid on the server and has been signed out on this computer.".to_owned()),
+                        }
+                    }
+                    (Some(RemoteRevoke::AlreadyInvalid), false) => {
+                        live_clear_if(&profile.identity);
+                        State::SignedOut {
+                            reason: SignedOutReason::Revoked,
+                            notice: Some("The preview device was already invalid on the server, but the local preview credential could not be removed. Restart Athelia to discard it.".to_owned()),
+                        }
+                    }
+                    (None, true) => {
+                        live_clear_if(&profile.identity);
+                        State::SignedOut {
+                            reason: SignedOutReason::SignedOut,
+                            notice: Some(if http::memory_credentials_enabled() {
+                                "Signed out on this computer. No server device credential was found to revoke.".to_owned()
+                            } else {
+                                "Signed out on this computer. Revoke the device credential to invalidate it on the server.".to_owned()
+                            }),
+                        }
+                    }
+                    (None, false) if http::origin_is_current(&profile.identity.origin) && live_matches(&profile.identity) => State::SignedIn {
+                        profile,
+                        notice: Some("Could not remove the saved credential from protected storage.".to_owned()),
+                    },
+                    (None, false) => {
+                        live_clear_if(&profile.identity);
+                        State::SignedOut { reason: SignedOutReason::SignedOut, notice: Some(friendly_error("credential_changed")) }
+                    }
                 },
-                Ok(false) => {
-                    live_clear_if(&profile.identity);
-                    State::SignedOut { reason: SignedOutReason::SignedOut, notice: Some(friendly_error("credential_changed")) }
-                }
                 Err(error) if matches!(error.as_str(), "credential_changed" | "origin_changed" | "stored_credential_invalid") => {
                     live_clear_if(&profile.identity);
                     State::SignedOut { reason: SignedOutReason::SignedOut, notice: Some(friendly_error(&error)) }
                 }
                 Err(error) if http::origin_is_current(&profile.identity.origin) && live_matches(&profile.identity) => State::SignedIn {
                     profile,
-                    notice: Some(format!("Could not remove the saved credential from protected storage. {}", friendly_error(&error))),
+                    notice: Some(if http::memory_credentials_enabled() {
+                        format!("Could not revoke the preview device on the server, so you are still signed in. {}", friendly_error(&error))
+                    } else {
+                        format!("Could not remove the saved credential from protected storage. {}", friendly_error(&error))
+                    }),
                 },
                 Err(_) => {
                     live_clear_if(&profile.identity);

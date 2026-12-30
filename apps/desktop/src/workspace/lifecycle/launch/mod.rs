@@ -741,6 +741,10 @@ pub(crate) fn quit_last() {
     crate::appearance::disarm_gpu_probe_on_quit();
     // Run plugin `App.BeforeQuit` / `ctx.Disposing("quit")`, flush detached spawns, and clean temp dirs.
     crate::plugin_host::finish_app_quit();
+    // Temporary memory-only preview: best-effort revoke this exact device on normal close so the
+    // server does not keep an orphaned credential/key after the in-memory copy disappears. Durable
+    // mode is a no-op here so its sign-in persists across restarts.
+    crate::account::revoke_preview_device_on_quit();
     // Release waiters on local server startup and stop the local daemon when the user turned
     // off "Keep running in the background" (`opencode#66499`).
     crate::servers::sidecar::shutdown_on_quit(crate::background_notice::should_stop_service_on_quit());

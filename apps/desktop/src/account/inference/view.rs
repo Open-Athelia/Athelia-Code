@@ -84,7 +84,7 @@ fn maybe_notice(p: &Pal, notice: Option<&str>) -> Option<El> {
 
 fn state_actions(s: &App, p: &Pal) -> (String, String, Vec<El>) {
     let Some(state) = ui_state(s) else {
-        return ("Connect Athelia".to_owned(), "Checking connection.".to_owned(), Vec::new());
+        return ("Sign in to Athelia".to_owned(), "Checking account and connection.".to_owned(), Vec::new());
     };
     match state {
         State::Checking | State::Restoring { .. } => (
@@ -94,15 +94,15 @@ fn state_actions(s: &App, p: &Pal) -> (String, String, Vec<El>) {
         ),
         State::Disconnected { notice, .. } => {
             let configured = crate::account::http::configured_endpoint().is_some() && crate::account::http::configured_web_origin().is_some();
-            let mut actions = vec![action_button(p, "athelia-connect-start", "Continue in browser", true, !configured, |s, tx| continue_connect(s, tx))];
+            let mut actions = vec![action_button(p, "athelia-connect-start", "Sign in with browser", true, !configured, |s, tx| continue_connect(s, tx))];
             actions.push(action_button(p, "athelia-connect-close", "Not now", false, false, |s, tx| close_connect(s, tx)));
             (
-                "Connect Athelia".to_owned(),
+                "Sign in to Athelia".to_owned(),
                 notice.clone().unwrap_or_else(|| {
                     if configured {
                         "Sign in with your browser and approve Athelia inference. Your draft is kept; no message is sent yet.".to_owned()
                     } else {
-                        "Athelia connection is unavailable: this app has no explicit trusted account address configured.".to_owned()
+                        "Athelia sign-in is unavailable: no trusted account address is configured. For local preview, launch with start-local-preview.cmd; otherwise set ATHELIA_ACCOUNT_URL to an explicit trusted endpoint.".to_owned()
                     }
                 }),
                 actions,
@@ -110,11 +110,11 @@ fn state_actions(s: &App, p: &Pal) -> (String, String, Vec<El>) {
         }
         State::StartingBrowser { .. } => (
             "Opening your browser".to_owned(),
-            "Preparing a secure one-time browser sign-in and consent page.".to_owned(),
+            "Preparing a secure browser sign-in and consent page.".to_owned(),
             vec![action_button(p, "athelia-connect-cancel", "Cancel", false, false, |s, tx| cancel_connect(s, tx))],
         ),
         State::WaitingBrowser { flow, .. } => (
-            "Finish in your browser".to_owned(),
+            "Finish signing in in your browser".to_owned(),
             format!(
                 "Sign in or create your Athelia account and approve the consent page at {}. You do not need to type or copy a code.",
                 host_of(&flow.authorize_url)
@@ -189,6 +189,11 @@ pub(super) fn dialog(s: &App, cx: &mut Cx<App>) -> Vec<El> {
                 .child(text(body).font(BODY).color(p.muted).wrap().w_full()),
         );
     if matches!(inf.state, State::Disconnected { .. }) {
+        let key_storage_copy = if crate::account::http::memory_credentials_enabled() {
+            "This preview run keeps the key only in memory; it is cleared when you quit or disconnect, and is supplied only to this app's managed local service."
+        } else {
+            "The key is stored in your system credential store and supplied only to this app's managed local service, never in prompts, URLs, logs or config."
+        };
         content = content.child(
             col()
                 .key("athelia-connect-consent-copy")
@@ -197,7 +202,7 @@ pub(super) fn dialog(s: &App, cx: &mut Cx<App>) -> Vec<El> {
                 .child(text("• Sign in or create your Athelia account in your browser.").font(SMALL).color(p.muted).wrap())
                 .child(text("• One clear consent covers read-only account access and Athelia inference.").font(SMALL).color(p.muted).wrap())
                 .child(text("• Inference uses a separate device-bound key with your existing plan limits, metering and billing; no billing change is made here.").font(SMALL).color(p.muted).wrap())
-                .child(text("• The key is stored in your system credential store and supplied only to this app's managed local service, never in prompts, URLs, logs or config.").font(SMALL).color(p.muted).wrap()),
+                .child(text(key_storage_copy).font(SMALL).color(p.muted).wrap()),
         );
     }
     if let State::Connected { key, .. } = &inf.state {
@@ -239,12 +244,12 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
     }
     let (title, body) = if !s.live() || !crate::servers::sidecar::provider_injection_supported() {
         (
-            "Athelia is unavailable in this workspace".to_owned(),
-            "Athelia inference requires the managed local workspace with an explicit trusted account address. Local browsing and files still work.".to_owned(),
+            "Sign in to Athelia".to_owned(),
+            "Sign-in requires the managed local workspace with a valid trusted account address. Local browsing and files still work.".to_owned(),
         )
     } else {
         let (label, body, _) = state_actions(s, p);
-        (format!("Welcome to Athelia — {label}"), body)
+        (label, body)
     };
     let connectable_state = matches!(state, Some(State::Disconnected { .. } | State::Blocked { .. }));
     let can_connect = connectable_state
@@ -252,12 +257,12 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
         && crate::servers::sidecar::provider_injection_supported()
         && crate::account::http::configured_endpoint().is_some()
         && crate::account::http::configured_web_origin().is_some();
-    let button_label = if dialog_open(s) && !super::is_connected(s) { "Open connection" } else { "Continue in browser" };
+    let button_label = if dialog_open(s) && !super::is_connected(s) { "Open sign-in" } else { "Sign in with browser" };
     let on_press: fn(&mut App, &mut Tx) = if dialog_open(s) || !can_connect { open_connect } else { continue_connect };
     let mut card = design::card_surface(p)
         .key("athelia-welcome-connect")
         .role("region")
-        .label("Connect Athelia".to_owned())
+        .label("Athelia sign-in".to_owned())
         .w_full()
         .padding(18.0)
         .gap(10.0)
@@ -267,7 +272,7 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
                 .w_full()
                 .gap(8.0)
                 .center_y()
-                .child(design::tonal_chip(p, "Connect Athelia".to_owned(), p.accent))
+                .child(design::tonal_chip(p, "Athelia account".to_owned(), p.accent))
                 .child(text(title).font(opencode_ui::style::UI_MED).color(p.text).grow(1.0)),
         )
         .child(text(body).font(BODY).color(p.muted).wrap().w_full())
@@ -289,7 +294,7 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
         actions = actions.child(shell_button(p, "athelia-welcome-continue", button_label, true, false, on_press));
     }
     if dialog_open(s) {
-        actions = actions.child(shell_button(p, "athelia-welcome-open", "Connection details", false, false, open_connect));
+        actions = actions.child(shell_button(p, "athelia-welcome-open", "Sign-in details", false, false, open_connect));
     }
     card = card.child(actions);
     Some(card)
@@ -325,14 +330,14 @@ pub(crate) fn required_banner(s: &App, p: &Pal) -> Option<El> {
                 .child(text(title).font(LABEL).color(p.text).wrap().w_full())
                 .child(text(detail).font(SMALL).color(p.muted).wrap().w_full());
             if can_connect && s.live() {
-                let label = if dialog_open(s) { "Open connection" } else { "Continue in browser" };
+                let label = if dialog_open(s) { "Open sign-in" } else { "Sign in with browser" };
                 let on_press: fn(&mut App, &mut Tx) = if dialog_open(s) { open_connect } else { continue_connect };
                 banner = banner.child(
                     row().key("athelia-required-actions").gap(8.0).child(shell_button(p, "athelia-required-continue", label, true, false, on_press)),
                 );
             } else if busy && dialog_open(s) {
                 banner = banner.child(
-                    row().key("athelia-required-actions").gap(8.0).child(shell_button(p, "athelia-required-open", "Connection details", false, false, open_connect)),
+                    row().key("athelia-required-actions").gap(8.0).child(shell_button(p, "athelia-required-open", "Sign-in details", false, false, open_connect)),
                 );
             }
             Some(banner)

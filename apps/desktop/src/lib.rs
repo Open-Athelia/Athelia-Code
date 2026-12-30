@@ -582,6 +582,7 @@ pub fn run_native() {
     // local server is disabled via CLI/env override or the synchronized boot marker. Runs before
     // `effective_launch_renderer()` so sidecar startup never waits on `Opening::boot()`.
     if !headless() && !drive && !servers::local_server_disabled() {
+        servers::sidecar::configure_local_service_scope();
         servers::sidecar::start();
         launch::head_start();
     }

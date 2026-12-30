@@ -461,7 +461,7 @@ pub(crate) fn is_provider_row_allowed(s: &App, id: &str) -> bool {
 /// Human-readable plain required-connection state for the composer banner/welcome surfaces.
 pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
     let Some(inf) = s.kernel.slots.try_untracked(&INFERENCE_SLOT) else {
-        return ("Connect Athelia".to_owned(), "Checking the Athelia connection.".to_owned(), false);
+        return ("Sign in to Athelia".to_owned(), "Checking the Athelia connection.".to_owned(), false);
     };
     match &inf.state {
         State::Checking | State::Restoring { .. } => (
@@ -470,12 +470,12 @@ pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
             false,
         ),
         State::Disconnected { notice, .. } => (
-            "Connect Athelia to send messages".to_owned(),
+            "Sign in with browser to send messages".to_owned(),
             notice.clone().unwrap_or_else(|| "Sign in with your browser and approve Athelia inference. Your draft is kept exactly as typed.".to_owned()),
             true,
         ),
         State::StartingBrowser { .. } | State::WaitingBrowser { .. } => (
-            "Continue in your browser".to_owned(),
+            "Finish signing in in your browser".to_owned(),
             "Finish sign-in and the Athelia consent page in your browser; this window will continue automatically.".to_owned(),
             false,
         ),

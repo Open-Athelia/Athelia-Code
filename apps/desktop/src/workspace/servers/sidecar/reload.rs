@@ -52,15 +52,16 @@ pub(crate) fn reload_provider() -> Result<ReloadOutcome, String> {
     if active_sessions(&current_server)? {
         return Ok(ReloadOutcome::Busy);
     }
-    let (_, isolated) = server_flags();
-    let mut env = shell_env::service_env(isolated);
-    let Some(file) = registration_file(false, isolated, Some(&env)) else {
+    let (reuse, isolated) = server_flags();
+    let scoped = !reuse;
+    let mut env = shell_env::service_env(scoped);
+    let Some(file) = registration_file(false, Some(&env)) else {
         return Err("local_service_unavailable".to_owned());
     };
     if let Some(saved) = shell_env::saved_service_env(&file, &env)
         && !saved.is_empty()
     {
-        shell_env::apply_saved_service_env(&mut env, saved);
+        shell_env::apply_saved_service_env(&mut env, saved, scoped);
     }
     ief_plugin::apply(&mut env);
     crate::account::inference::preflight_sidecar_env(&env)?;
