@@ -96,6 +96,11 @@ pub fn scheme_command(scheme: &str) -> Option<String> {
     key.open(r"shell\open\command").and_then(|k| k.get_string("")).ok()
 }
 
+/// Whether any class key for `scheme` exists under HKCU, even if incomplete.
+pub fn scheme_key_exists(scheme: &str) -> bool {
+    CURRENT_USER.open(format!(r"Software\Classes\{scheme}")).is_ok()
+}
+
 /// Removes `scheme` when it still starts a program in `root`; another app's (OpenCode Desktop
 /// took `opencode` back) stays.
 pub fn remove_scheme_if_ours(scheme: &str, root: &Path) -> Option<String> {

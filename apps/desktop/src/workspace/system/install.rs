@@ -44,9 +44,39 @@ pub fn run_if_asked() {
     let code = match args.first().map(String::as_str) {
         Some("--uninstall") => uninstall(&Args::parse(&args[1..])),
         Some("--uninstall-cleanup") => cleanup(&Args::parse(&args[1..])),
+        Some("--register-connect-handler") => connect_handler(true),
+        Some("--unregister-connect-handler") => connect_handler(false),
         _ => return,
     };
     std::process::exit(code);
+}
+
+/// Explicit portable opt-in for the fixed `athelia://connect` website handoff. Normal launches
+/// never call this; without the flag a portable copy stays unregistered and uses manual Connect.
+fn connect_handler(enable: bool) -> i32 {
+    let p = crate::launch::product();
+    let Some(root) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) else {
+        eprintln!("connect handler: current executable folder unavailable");
+        return 1;
+    };
+    if enable {
+        match win_install::opt_in_connect_handler(&p, &root) {
+            Ok(done) => {
+                println!("{done}");
+                0
+            }
+            Err(why) => {
+                eprintln!("connect handler: {why}");
+                1
+            }
+        }
+    } else if let Some(done) = win_install::remove_connect_handler(&root) {
+        println!("{done}");
+        0
+    } else {
+        println!("no connect handler to remove");
+        0
+    }
 }
 
 #[derive(Default)]

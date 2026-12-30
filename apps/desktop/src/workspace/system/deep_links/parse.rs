@@ -39,6 +39,17 @@ pub(crate) fn is_local_directory(directory: &str) -> bool {
     true
 }
 
+/// Exact website handoff action: `<own>://connect` or the stable website contract
+/// `athelia://connect`. Fixed action only: any path, query, fragment, userinfo, port or extra
+/// character is rejected; callers must take no identity, code or URL data from this link.
+pub(super) fn connect(url: &str, own: &str) -> bool {
+    let Some((scheme, action)) = url.split_once("://") else {
+        return false;
+    };
+    let scheme_ok = scheme.eq_ignore_ascii_case(own) || scheme.eq_ignore_ascii_case("athelia");
+    scheme_ok && action.eq_ignore_ascii_case("connect")
+}
+
 const MAX_SESSION_ID_LENGTH: usize = 256;
 
 /// A session link `<own>://session/<id>` (`parseSessionLink`, `machine.ts:155-168`,

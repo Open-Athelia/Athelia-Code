@@ -98,8 +98,9 @@ fn has_own_scheme_arg(launch: &LaunchArgs) -> bool {
     let own = product.scheme();
     launch.args().iter().any(|a| {
         a.to_str().is_some_and(|arg| {
-            arg.trim().split_once("://").is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(own))
-                || rune_notify::click_from_url(arg).is_some()
+            arg.trim().split_once("://").is_some_and(|(scheme, _)| {
+                scheme.eq_ignore_ascii_case(own) || scheme.eq_ignore_ascii_case("athelia")
+            }) || rune_notify::click_from_url(arg).is_some()
         })
     })
 }

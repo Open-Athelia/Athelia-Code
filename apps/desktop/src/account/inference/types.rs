@@ -194,11 +194,13 @@ pub(super) struct Inference {
     pub(super) dialog: Dialog,
     pub(super) generation: u64,
     pub(super) next_flow: u64,
+    /// One-shot website handoff intent waiting for startup account restore/settling.
+    pub(super) deep_link_connect: bool,
 }
 
 impl Default for Inference {
     fn default() -> Self {
-        Self { state: State::Checking, dialog: Dialog::Closed, generation: 0, next_flow: 1 }
+        Self { state: State::Checking, dialog: Dialog::Closed, generation: 0, next_flow: 1, deep_link_connect: false }
     }
 }
 

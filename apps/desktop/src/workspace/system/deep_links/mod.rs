@@ -9,6 +9,9 @@
 //!   (no UNC/network shares, no `.`/`..`, no control/bidi characters) are accepted.
 //! - `notification/<id>?…` is a clicked notification (`rune_notify::click_from_url`): its
 //!   session opens, the app coming forward, also when the click started it.
+//! - `connect` is the website's fixed "Open Athelia" handoff (`athelia://connect`). It carries
+//!   no data, query, fragment, credentials, codes or URLs; it only asks the desktop app to start
+//!   its own fresh PKCE/loopback Connect flow (or show an already pending/connected one).
 //! - `console/authorized?window=<id>` is the OpenCode Console's return link after a sign-in:
 //!   the window that started it comes forward (Desktop's `consoleReturnWindow`).
 //! - `session/<id>` (`opencode#64180`, `packages/app/src/shell/deep-links/{machine.ts,deep-links.tsx}`)
@@ -36,7 +39,7 @@ use session::{open_session, poll_session_lookups};
 #[cfg(windows)]
 pub(crate) use task::{open_args, take_startup};
 #[cfg(not(target_arch = "wasm32"))]
-use parse::{Jump, console_return, jump, project, session_link};
+use parse::{Jump, connect, console_return, jump, project, session_link};
 
 use crate::reconnect::ServerId;
 use crate::{App, Source};
@@ -219,6 +222,14 @@ pub fn open(s: &mut App, url: &str, tx: &mut Tx) {
             Some(w) => w.focus(),
             None => rune_notify::bring_to_front(),
         }
+        return;
+    }
+    if connect(url, crate::launch::product().scheme()) {
+        rune_notify::bring_to_front();
+        if let Some(handle) = crate::windows::handle(&s.window.id) {
+            handle.focus();
+        }
+        crate::account::inference::connect_from_deep_link(s, tx);
         return;
     }
     if let Some(jump) = jump(url, crate::launch::product().scheme()) {

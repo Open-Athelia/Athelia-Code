@@ -27,7 +27,7 @@ pub use ready::{
     write_stage_receipt,
 };
 pub use receipt::{RECEIPT, has_receipt, installed_by_setup, write_receipt};
-use scheme::{SchemeWrite, may_write_scheme, same_path};
+use scheme::{SchemeWrite, command_is_current, may_write_scheme, same_path};
 
 /// Where the setup installs `p` by default: `%LOCALAPPDATA%\Programs\<folder>`.
 pub fn default_root(p: &Product) -> Option<PathBuf> {
@@ -147,6 +147,36 @@ pub fn repair_scheme(p: &Product, root: &Path) -> Option<String> {
     registry::write_scheme(p.scheme(), p.name(), &exe).ok()?;
     folders::associations_changed();
     Some(format!("pointed {}:// at {}", p.scheme(), exe.display()))
+}
+
+/// Explicit user opt-in for a portable copy: registers the fixed website handoff scheme
+/// (`athelia://connect`) for `root` only when the scheme is unclaimed or already points at this
+/// copy. Never called at launch; a caller must obtain an explicit user action first, and any
+/// existing handler belonging to another program is left untouched.
+pub fn opt_in_connect_handler(p: &Product, root: &Path) -> Result<String, String> {
+    let exe = root.join(EXE);
+    if !exe.is_file() {
+        return Err(format!("{} has no {EXE}", root.display()));
+    }
+    let scheme = OPENCODE_SCHEME;
+    if registry::scheme_command(scheme).is_some_and(|command| command_is_current(&command, &exe)) {
+        return Ok(format!("{scheme}:// already points at {}", exe.display()));
+    }
+    if registry::scheme_key_exists(scheme) {
+        return Err(format!("{scheme}:// is already registered to another program"));
+    }
+    registry::write_scheme(scheme, p.name(), &exe)?;
+    folders::associations_changed();
+    Ok(format!("pointed {scheme}:// at {}", exe.display()))
+}
+
+/// Removes the scheme written by [`opt_in_connect_handler`] only while it still points into `root`.
+pub fn remove_connect_handler(root: &Path) -> Option<String> {
+    let done = registry::remove_scheme_if_ours(OPENCODE_SCHEME, root);
+    if done.is_some() {
+        folders::associations_changed();
+    }
+    done
 }
 
 /// What `settle_identity` found.

@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 use super::folders;
 
-const ISOLATED_PREFIXES: [&str; 4] = ["ATHELIA_", "OPENCODE_", "RUNE_", "XDG_"];
+const ISOLATED_PREFIXES: [&str; 6] = ["ATHELIA_", "OPENCODE_", "RUNE_", "XDG_", "HARNESS_", "FAKE_OPENCODE_"];
 const ISOLATED_VARS: [&str; 13] = [
     "USERPROFILE",
     "HOME",
@@ -30,11 +30,14 @@ const ISOLATED_VARS: [&str; 13] = [
     "SOCKS_PROXY",
 ];
 
-fn is_isolated_name(name: &str) -> bool {
+fn is_app_env_name(name: &str) -> bool {
     ISOLATED_PREFIXES
         .iter()
         .any(|prefix| name.get(..prefix.len()).is_some_and(|part| part.eq_ignore_ascii_case(prefix)))
-        || ISOLATED_VARS.iter().any(|var| name.eq_ignore_ascii_case(var))
+}
+
+fn is_isolated_name(name: &str) -> bool {
+    is_app_env_name(name) || ISOLATED_VARS.iter().any(|var| name.eq_ignore_ascii_case(var))
 }
 
 fn same_dir(actual: &Path, expected: &Path) -> bool {
@@ -76,6 +79,12 @@ fn profile_is_isolated() -> bool {
 }
 
 fn regular_environment(command: &mut Command) -> Result<(), String> {
+    // App/sidecar/test variables never belong in a browser child, even for a normal launch.
+    for (key, _) in std::env::vars_os() {
+        if key.to_str().is_some_and(is_app_env_name) {
+            command.env_remove(&key);
+        }
+    }
     if !profile_is_isolated() {
         return Ok(());
     }

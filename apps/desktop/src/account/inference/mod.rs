@@ -138,6 +138,7 @@ fn apply_event(s: &mut App, tx: &mut Tx, event: Event) {
             crate::connect::ConnectHost::load_models(s, &empty);
         }
     }
+    drive_deep_link_connect(s, tx);
     tx.instant();
 }
 
@@ -250,6 +251,80 @@ pub(crate) fn version(s: &App) -> u64 {
 /// Opens the Connect Athelia explainer / progress dialog. Does not start authentication.
 pub(crate) fn open_connect(s: &mut App, tx: &mut Tx) {
     apply_event(s, tx, Event::Open);
+}
+
+/// Exact website `athelia://connect` handoff: never takes any identity, URL or code from the
+/// link. Starts the same fresh browser PKCE/loopback flow as the explicit Connect button only
+/// when idle; a pending flow or existing connection is brought forward without a duplicate.
+pub(crate) fn connect_from_deep_link(s: &mut App, tx: &mut Tx) {
+    enum Action {
+        Arm,
+        Continue,
+        Show,
+    }
+    let action = {
+        let Some(inf) = s.kernel.slots.try_get_mut(&INFERENCE_SLOT) else {
+            return;
+        };
+        match &inf.state {
+            State::Checking | State::Restoring { .. } => {
+                inf.deep_link_connect = true;
+                inf.dialog = Dialog::Open;
+                Action::Arm
+            }
+            State::Disconnected { .. } | State::Blocked { .. } => {
+                inf.deep_link_connect = false;
+                inf.dialog = Dialog::Open;
+                Action::Continue
+            }
+            State::StartingBrowser { .. }
+            | State::WaitingBrowser { .. }
+            | State::Exchanging { .. }
+            | State::Applying { .. }
+            | State::Connected { .. }
+            | State::Disconnecting { .. } => {
+                inf.deep_link_connect = false;
+                Action::Show
+            }
+        }
+    };
+    match action {
+        Action::Continue => continue_connect(s, tx),
+        Action::Arm | Action::Show => apply_event(s, tx, Event::Open),
+    }
+}
+
+/// Runs a deferred website handoff once startup restore has settled; cancels it if the user
+/// closed the dialog before then, and never starts a second flow while one exists.
+fn drive_deep_link_connect(s: &mut App, tx: &mut Tx) {
+    let settled = super::settled_identity(s).is_some();
+    let start = {
+        let Some(inf) = s.kernel.slots.try_get_mut(&INFERENCE_SLOT) else {
+            return;
+        };
+        if !inf.deep_link_connect {
+            return;
+        }
+        if inf.dialog != Dialog::Open {
+            inf.deep_link_connect = false;
+            return;
+        }
+        match &inf.state {
+            State::Checking | State::Restoring { .. } => false,
+            State::Disconnected { .. } | State::Blocked { .. } if settled => {
+                inf.deep_link_connect = false;
+                true
+            }
+            State::Disconnected { .. } | State::Blocked { .. } => false,
+            _ => {
+                inf.deep_link_connect = false;
+                false
+            }
+        }
+    };
+    if start {
+        continue_connect(s, tx);
+    }
 }
 
 /// Explicit single browser action: starts the browser OAuth + PKCE redirect flow.

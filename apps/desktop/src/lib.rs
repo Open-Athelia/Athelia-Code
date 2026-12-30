@@ -563,9 +563,16 @@ pub fn run_native() {
     // The app's state, read on its own thread beside the instance claim (`storage::start`). A
     // launch while the app runs hands its links (`deep_links`) to it and ends here.
     storage::start();
-    // Only an argument on the app's own scheme is a link (`deep_links`): the value of
-    // `--server http://…` isn't one, and a second launch with it still brings the window forward.
-    rune::url_schemes([launch::product().scheme()]);
+    // Only an argument on the app's own scheme (or the stable website `athelia://connect`
+    // contract) is a link (`deep_links`): the value of `--server http://…` isn't one, and a
+    // second launch with it still brings the window forward.
+    let product = launch::product();
+    let scheme = product.scheme();
+    if scheme.eq_ignore_ascii_case("athelia") {
+        rune::url_schemes([scheme]);
+    } else {
+        rune::url_schemes([scheme, "athelia"]);
+    }
     // Drive's runs are their own instance, in folders of their own (`launch::drive`).
     let drive = launch::drive::requested();
     if !headless() && !drive && !rune::single_instance(&launch::instance_id()) {
