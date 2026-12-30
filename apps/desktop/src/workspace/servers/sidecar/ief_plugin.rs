@@ -27,6 +27,7 @@ use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 
@@ -86,6 +87,12 @@ const OPTIONAL_OPT_IN_ENV: &str = "ATHELIA_IEF_OPTIONAL_PLUGIN";
 const MEMORY_OPT_IN_ENV: &str = "ATHELIA_IEF_MEMORY_PLUGIN";
 const MEMORY_SCOPE_ENV: &str = "ATHELIA_IEF_MEMORY_ACCOUNT_SCOPE";
 const MEMORY_TRUSTED_ENV: &str = "ATHELIA_IEF_MEMORY_TRUSTED";
+
+/// Set only while the latest managed-sidecar environment merge actually deployed the app-owned
+/// optional IEF memory plugin and its loader trust marker. The native `/memory` auth-gate
+/// exemption is scoped to that deployment so an unrelated config command named `memory` cannot
+/// borrow it.
+static MEMORY_COMMAND_DEPLOYED: AtomicBool = AtomicBool::new(false);
 const MAX_OPTIONAL_PLUGIN_BYTES: u64 = 1024 * 1024;
 
 fn digest16() -> String {
@@ -636,6 +643,7 @@ pub(crate) fn apply(env: &mut BTreeMap<String, String>) -> Option<PathBuf> {
         !(key == MEMORY_TRUSTED_ENV
             || (cfg!(windows) && key.eq_ignore_ascii_case(MEMORY_TRUSTED_ENV)))
     });
+    MEMORY_COMMAND_DEPLOYED.store(false, Ordering::Release);
     let optional = install_optional(optional_state(env));
     let memory = install_memory(memory_state(env));
     match &optional {
@@ -664,11 +672,18 @@ pub(crate) fn apply(env: &mut BTreeMap<String, String>) -> Option<PathBuf> {
             // memory.js; the wrapper still gates every command on the native trust/scope snapshots.
             if merge_plugin(env, &memory_dir) {
                 env.insert(MEMORY_TRUSTED_ENV.to_owned(), "1".to_owned());
+                MEMORY_COMMAND_DEPLOYED.store(true, Ordering::Release);
             }
         }
         MemoryState::Disabled | MemoryState::Eligible(_) | MemoryState::Unavailable => {}
     }
     Some(dir)
+}
+
+/// Whether the latest managed-sidecar environment merge deployed the app-owned optional IEF
+/// memory plugin with its loader trust marker.
+pub(crate) fn memory_command_deployed() -> bool {
+    MEMORY_COMMAND_DEPLOYED.load(Ordering::Acquire)
 }
 
 /// Whether a plugin inventory `source.path` names the app-owned plugin directory.

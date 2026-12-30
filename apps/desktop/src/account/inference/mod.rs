@@ -424,18 +424,35 @@ pub(crate) fn is_local_memory_command(prompt: &opencode_kit::client::Prompt) -> 
     prompt.command.as_deref() == Some(LOCAL_MEMORY_COMMAND)
 }
 
-fn local_memory_command_write(write: &Write) -> bool {
-    match write {
+/// True only when `/memory` can be the app-owned optional IEF memory command: the managed local
+/// sidecar loader deployed that plugin with its trust marker, the linked account is connected
+/// (the plugin requires the host-derived account scope), and the current workspace is explicitly
+/// trusted. A project or user command that merely shares the name `memory` stays behind the
+/// normal model-delivery gate.
+pub(crate) fn local_memory_command_allowed(s: &App) -> bool {
+    if matches!(*s.source, crate::Source::Fixture) || s.fixture_run.stage.is_some() {
+        return true;
+    }
+    let active = crate::servers::runtime::active(s);
+    crate::workspace::servers::sidecar::ief_plugin::memory_command_deployed()
+        && crate::servers::runtime::is_local_sidecar(active)
+        && is_connected(s)
+        && crate::view::workspace_validation::is_trusted_directory(s, &s.composer_directory())
+}
+
+fn local_memory_command_write(s: &App, write: &Write) -> bool {
+    let prompt = match write {
         Write::Send { prompt, .. }
         | Write::SendFromRevert { prompt, .. }
         | Write::StartAs { prompt, .. }
         | Write::StartInNewWorktree { prompt, .. }
-        | Write::Start { prompt, .. } => is_local_memory_command(prompt),
-        Write::Tracked { write, .. } => local_memory_command_write(write),
+        | Write::Start { prompt, .. } => prompt,
+        Write::Tracked { write, .. } => return local_memory_command_write(s, write),
         #[cfg(not(target_arch = "wasm32"))]
-        Write::Gated { write, .. } => local_memory_command_write(write),
-        _ => false,
-    }
+        Write::Gated { write, .. } => return local_memory_command_write(s, write),
+        _ => return false,
+    };
+    is_local_memory_command(prompt) && local_memory_command_allowed(s)
 }
 
 /// Model payload for writes that dispatch model input to the server. `None` means the write is not
@@ -452,6 +469,11 @@ pub(crate) fn model_write_model(s: &App, write: &Write) -> Option<Option<ModelRe
         }
         Write::Start { prompt, .. } => Some(prompt.model.clone().or_else(|| Some(s.selection().model))),
         Write::Compact { session, model, .. } => Some(model.clone().or_else(|| session_model(s, session)).or_else(|| Some(s.selection().model))),
+        // An empty title asks the server to regenerate the title with a model call (for example
+        // bare `/rename` or the session menus' Generate/Regenerate title actions).
+        Write::Rename { session, title } if title.is_empty() => {
+            Some(session_model(s, session).or_else(|| Some(s.selection().model)))
+        }
         Write::Deliver { session, delivery: Delivery::Steer, .. } => {
             Some(session_model(s, session).or_else(|| Some(s.selection().model)))
         }
@@ -465,7 +487,7 @@ pub(crate) fn model_write_model(s: &App, write: &Write) -> Option<Option<ModelRe
 /// Checks and presents the required-connection / model / limit state for a model-input write.
 /// Returns true when the write may proceed; false leaves the draft/outbox row untouched.
 pub(crate) fn allow_model_write(s: &mut App, write: &Write, tx: &mut Tx) -> bool {
-    if local_memory_command_write(write) {
+    if local_memory_command_write(s, write) {
         return true;
     }
     let Some(model) = model_write_model(s, write) else { return true };

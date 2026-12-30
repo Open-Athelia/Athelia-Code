@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::super::{Completer, Data, JsError, JsResult, json_to_data, map};
 use super::ServerReqParams;
+use crate::pickers::PickerHost as _;
 use crate::plugin_host::cx;
 use crate::plugin_host::runtime::event_wakes::GoalSettlementQueue;
 
@@ -32,6 +33,10 @@ pub(super) fn dispatch_server_response(
     let mut done = Some(done);
     cx::with_app(|app| {
         let Some(done) = done.take() else { return };
+        if let Some(error) = plugin_model_gate_block(app, &method, &path, body.as_ref(), is_builtin_goal) {
+            done.complete(server_err(error));
+            return;
+        }
         if let Some(target) = explicit_server {
             let key = super::super::session::resolve_server_key(&target);
             let stripped = path.strip_prefix("local:").map(str::to_owned);
@@ -98,6 +103,67 @@ pub(super) fn dispatch_server_response(
     })
     .ok_or_else(|| JsError::runtime("Server.RequestAsync needs a window"))?;
     Ok(())
+}
+
+/// Plugins can call server endpoints directly (`Server.RequestAsync`). A built-in plugin such as
+/// `/btw` sends a model request through `POST /api/session/:id/generate`, bypassing the native
+/// composer/outbox gates. Gate every plugin-originated model-dispatch request on the same verified
+/// Athelia connection/model/limit state before it leaves the app. The built-in `goal` plugin's
+/// local pause/resume/clear actions are the only command exception; they do not dispatch a model.
+fn plugin_model_gate_block(
+    app: &crate::App,
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+    is_builtin_goal: bool,
+) -> Option<String> {
+    let clean = path.strip_prefix("local:").unwrap_or(path);
+    let clean = clean.split(['?', '#']).next().unwrap_or(clean);
+    let parts: Vec<&str> = clean.split('/').filter(|part| !part.is_empty()).collect();
+    let m = normalize_method(method);
+    let (gated, session) = match m {
+        "POST" if parts.len() == 4 && parts[0] == "api" && parts[1] == "session" => match parts[3] {
+            "generate" | "prompt" | "compact" => (true, Some(parts[2])),
+            "command" if !(is_builtin_goal && safe_goal_command(body)) => (true, Some(parts[2])),
+            _ => (false, None),
+        },
+        "PATCH" if parts.len() == 3 && parts[0] == "api" && parts[1] == "session" => {
+            let title = body.and_then(|value| value.get("title"));
+            let regenerates_title = matches!(title, Some(serde_json::Value::String(text)) if text.is_empty())
+                || matches!(title, Some(serde_json::Value::Null));
+            (regenerates_title, Some(parts[2]))
+        }
+        _ => (false, None),
+    };
+    if !gated {
+        return None;
+    }
+    let model = session
+        .and_then(|sid| app.session_untracked(sid))
+        .and_then(|info| info.model.as_deref().cloned())
+        .unwrap_or_else(|| app.selection().model);
+    match crate::account::inference::delivery_block(app, Some(&model)) {
+        Some(crate::account::inference::DeliveryBlock::Connection) => {
+            Some("Sign in to Athelia before this plugin can send a model request.".to_owned())
+        }
+        Some(crate::account::inference::DeliveryBlock::Model) => {
+            Some("The selected Athelia model is not available for this plugin request.".to_owned())
+        }
+        Some(crate::account::inference::DeliveryBlock::Limit) => {
+            Some("The Athelia plan limit is active; this plugin model request was not sent.".to_owned())
+        }
+        None => None,
+    }
+}
+
+fn safe_goal_command(body: Option<&serde_json::Value>) -> bool {
+    let Some(object) = body.and_then(serde_json::Value::as_object) else { return false };
+    object.len() == 2
+        && object.get("name").and_then(serde_json::Value::as_str) == Some("goal")
+        && matches!(
+            object.get("text").and_then(serde_json::Value::as_str),
+            Some("pause" | "resume" | "clear")
+        )
 }
 
 fn server_err(error: String) -> Data {

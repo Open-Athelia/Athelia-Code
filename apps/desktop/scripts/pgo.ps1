@@ -125,6 +125,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root 'apps/desktop/assets/icon/art-512.png') -Destination (Join-Path $stageDir 'notification-icon.png') -Force
         Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stageDir 'LICENSE') -Force
         Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination (Join-Path $stageDir 'THIRD_PARTY_NOTICES.md') -Force
+        Copy-Item -LiteralPath (Join-Path $root 'THIRD_PARTY_RUNTIME_LICENSES.md') -Destination (Join-Path $stageDir 'THIRD_PARTY_RUNTIME_LICENSES.md') -Force
         $instrumentedBinary = $dll
     } else {
         & (Join-Path $root 'apps/desktop/scripts/release.ps1') -Target $triple -Cargo $Cargo -Package opencode-desktop -Instrument

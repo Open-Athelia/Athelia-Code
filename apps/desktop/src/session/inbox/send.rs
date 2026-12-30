@@ -194,7 +194,8 @@ impl App {
         let local_slash = is_local_client_slash(&self.composer.text);
         let local_memory_command = self
             .slash_command(&self.composer.text)
-            .is_some_and(|(name, _)| name == crate::account::inference::LOCAL_MEMORY_COMMAND);
+            .is_some_and(|(name, _)| name == crate::account::inference::LOCAL_MEMORY_COMMAND)
+            && crate::account::inference::local_memory_command_allowed(self);
         if !local_slash && !local_memory_command {
             let model = self.selection().model;
             if let Some(block) = crate::account::inference::delivery_block(self, Some(&model)) {
@@ -263,7 +264,8 @@ impl App {
         let command = self.slash_command(&wire.text);
         let local_memory_command = command
             .as_ref()
-            .is_some_and(|(name, _)| name == crate::account::inference::LOCAL_MEMORY_COMMAND);
+            .is_some_and(|(name, _)| name == crate::account::inference::LOCAL_MEMORY_COMMAND)
+            && crate::account::inference::local_memory_command_allowed(self);
         if !local_memory_command {
             let model = self.selection().model;
             if let Some(block) = crate::account::inference::delivery_block(self, Some(&model)) {

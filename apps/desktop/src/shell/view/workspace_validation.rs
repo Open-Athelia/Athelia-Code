@@ -122,6 +122,15 @@ pub(crate) fn sync_optional_trust_snapshot_from_storage() {
 /// Per-window workspace trust list and validation refresh nonce, isolated in a kernel state slot.
 pub(crate) static WORKSPACE: opencode_kernel::Slot<WorkspaceState> = opencode_kernel::Slot::new();
 
+/// Whether `dir` matches an entry in the window's explicit, persisted workspace trust list.
+pub(crate) fn is_trusted_directory(s: &App, dir: &str) -> bool {
+    !dir.is_empty()
+        && s.kernel
+            .slots
+            .try_untracked(&WORKSPACE)
+            .is_some_and(|state| state.is_trusted(dir))
+}
+
 fn trust_workspace(s: &mut App, canonical: String, tx: &mut Tx) {
     let mut state = s.kernel.slots.get(&WORKSPACE).clone();
     if !state.is_trusted(&canonical) {

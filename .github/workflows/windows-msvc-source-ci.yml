@@ -1,0 +1,111 @@
+name: Windows MSVC source CI (no artifact upload)
+
+on:
+  push:
+    branches:
+      - build/auth-msvc-20261231
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-msvc-source-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source-build-installer:
+    if: github.repository == 'Open-Athelia/Athelia-Code' && github.ref == 'refs/heads/build/auth-msvc-20261231'
+    runs-on: windows-2022
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: '0'
+      OPENCODE_RUNE_VERSION: '0.0.1-ci'
+      OPENCODE_RUNE_BUILD_CHANNEL: stable
+      OPENCODE_RUNE_APP_NAME: Athelia
+      OPENCODE_RUNE_WINDOW_TITLE: Athelia
+      OPENCODE_RUNE_BUNDLE_CLI: '1'
+      OPENCODE_CLI_VERSION: '2.4.6'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component clippy,rustfmt
+          rustc --version
+          cargo --version
+          node --version
+      - name: Guardrails
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/guardrails.ps1
+      - name: Build release app and single-file installer (source-only; no upload)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File apps/installer/scripts/package.ps1 -Out ci-out -Profile release -Arch x64 -NoPgo
+      - name: Verify installer outputs, notices and bundled CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem ci-out -Filter '*-setup.exe' -File | Select-Object -First 1
+          $zip = Get-ChildItem ci-out -Filter '*.zip' -File | Select-Object -First 1
+          $tar = Get-ChildItem ci-out -Filter '*.tar.zst' -File | Select-Object -First 1
+          if (-not $setup -or $setup.Length -lt 1MB) { throw 'missing or empty single-file setup exe' }
+          if (-not $zip -or -not $tar) { throw 'missing release archives' }
+          $extract = Join-Path $env:RUNNER_TEMP 'athelia-ci-inspect'
+          if (Test-Path -LiteralPath $extract) { Remove-Item -Recurse -Force -LiteralPath $extract }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extract -Force
+          $required = @(
+            'athelia.exe',
+            'athelia.dll',
+            'opencode-cli.exe',
+            'opencode-cli.version',
+            'LICENSE',
+            'THIRD_PARTY_NOTICES.md',
+            'THIRD_PARTY_RUNTIME_LICENSES.md',
+            'licenses/OpenCode-CLI-MIT.txt',
+            'licenses/Bun-1.4.4-LICENSE.md',
+            'licenses/Bun-1.4.4-docs-license.mdx',
+            'licenses/LGPL-2.0.txt',
+            'licenses/LGPL-2.1.txt',
+            'licenses/Apache-2.0.txt',
+            'licenses/ADDENDUM-BUN-1.4.4-OPENCODE-CLI-2.4.6.md',
+            'licenses/CommitMono-LICENSE.txt',
+            'licenses/Geist-LICENSE.txt',
+            'licenses/Inter-LICENSE.txt',
+            'licenses/OpenMono-OFL.txt'
+          )
+          foreach ($rel in $required) {
+            $path = Join-Path $extract $rel
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "missing staged file: $rel" }
+          }
+          $cliVersion = (Get-Content -LiteralPath (Join-Path $extract 'opencode-cli.version') -Raw).Trim()
+          if ($cliVersion -ne '2.4.6') { throw "unexpected bundled CLI version: $cliVersion" }
+          $hashes = @{
+            'LICENSE' = 'b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021'
+            'THIRD_PARTY_NOTICES.md' = 'fe4a38cc07b2247ae607e8dec90f0625a6e949ce7cf45ae4fdc8a98352f8e213'
+            'THIRD_PARTY_RUNTIME_LICENSES.md' = 'f9ae5f6aadb00f679d5559d1af4dfb5d6e7b80afb6cc2b3a9cd7c4dfbaf56b95'
+            'licenses/OpenCode-CLI-MIT.txt' = '625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b'
+            'licenses/Bun-1.4.4-LICENSE.md' = '362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd'
+            'licenses/Bun-1.4.4-docs-license.mdx' = '1fac2ad9eac5ba9e1e0ef0d2893108e7d7a17fae5afac60f4bb0bd403087f3ec'
+            'licenses/LGPL-2.0.txt' = 'cc535c21133c895b56b374c8a1dc1eb948d99003ed2b47372069456b62f42b24'
+            'licenses/LGPL-2.1.txt' = '20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95'
+            'licenses/Apache-2.0.txt' = 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4'
+            'licenses/ADDENDUM-BUN-1.4.4-OPENCODE-CLI-2.4.6.md' = '536930358f5253f9a6b6af2612401b1cfb47aa8af90795dc7243b2206c3065a9'
+          }
+          foreach ($rel in $hashes.Keys) {
+            $actual = (Get-FileHash -LiteralPath (Join-Path $extract $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $hashes[$rel]) { throw "staged hash mismatch for ${rel}: $actual" }
+          }
+          $notices = Get-Content -LiteralPath (Join-Path $extract 'THIRD_PARTY_NOTICES.md') -Raw
+          $leakPattern = '\[showing\s+lines|full\s+output\s+saved|output\s+truncated|\[truncated|Users[\\/][A-Za-z0-9_.-]+'
+          if ($notices -match $leakPattern) {
+            throw 'THIRD_PARTY_NOTICES.md contains a private path or truncation marker'
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $setup.FullName
+          Write-Host "Source-only CI installer built (unsigned; not uploaded, not for release): $($setup.Name) $($setup.Length) bytes signature=$($signature.Status)"
+          foreach ($file in @($setup, $zip, $tar)) {
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "CI-ONLY-NOT-RELEASED $hash  $($file.Name)  $($file.Length) bytes"
+          }

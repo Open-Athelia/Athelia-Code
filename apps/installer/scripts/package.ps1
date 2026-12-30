@@ -247,8 +247,43 @@ if ($Payload) {
     }
     $toastIcon = if ($channel -eq 'stable') { 'apps/desktop/assets/icon-prod/art-512.png' } else { 'apps/desktop/assets/icon/art-512.png' }
     Copy-Item (Join-Path $root $toastIcon) (Join-Path $stage 'notification-icon.png')
-    Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE')
-    Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') (Join-Path $stage 'THIRD_PARTY_NOTICES.md')
+    # Root LICENSE is not embedded in athelia.exe, so it must ship as a separate file beside
+    # the embedded notice and the reviewed Windows x64 runtime license text bundle.
+    foreach ($doc in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_RUNTIME_LICENSES.md')) {
+        $source = Join-Path $root $doc
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+            throw "missing required packaging input: $source"
+        }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $stage $doc)
+    }
+    # Font and bundled-CLI/Bun attribution texts ship in licenses/ beside the app documents.
+    $licenseDir = Join-Path $stage 'licenses'
+    New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+    foreach ($fontDoc in @('CommitMono-LICENSE.txt', 'Geist-LICENSE.txt', 'Inter-LICENSE.txt', 'OpenMono-OFL.txt')) {
+        $source = Join-Path $root "apps/desktop/assets/fonts/$fontDoc"
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+            throw "missing required packaging input: $source"
+        }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $licenseDir $fontDoc)
+    }
+    if ($env:OPENCODE_RUNE_BUNDLE_CLI -ne '0') {
+        $cliVersionFile = Join-Path $stage 'opencode-cli.version'
+        if (-not (Test-Path -LiteralPath $cliVersionFile -PathType Leaf)) {
+            throw "missing bundled CLI version file: $cliVersionFile"
+        }
+        $cliVersion = (Get-Content -LiteralPath $cliVersionFile -Raw).Trim()
+        if ($cliVersion -ne '2.4.6') {
+            throw "bundled opencode-cli $cliVersion has no reviewed CLI/Bun attribution pack (reviewed: 2.4.6)"
+        }
+        $cliLicenseDir = Join-Path $root 'apps/installer/licenses/cli-bun'
+        foreach ($cliDoc in @('OpenCode-CLI-MIT.txt', 'Bun-1.4.4-LICENSE.md', 'Bun-1.4.4-docs-license.mdx', 'LGPL-2.0.txt', 'LGPL-2.1.txt', 'Apache-2.0.txt', 'ADDENDUM-BUN-1.4.4-OPENCODE-CLI-2.4.6.md')) {
+            $source = Join-Path $cliLicenseDir $cliDoc
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+                throw "missing required CLI/Bun attribution input: $source"
+            }
+            Copy-Item -LiteralPath $source -Destination (Join-Path $licenseDir $cliDoc)
+        }
+    }
 
     if ($StageOnly) {
         if ($Profile -eq 'release' -and $symbols) {
