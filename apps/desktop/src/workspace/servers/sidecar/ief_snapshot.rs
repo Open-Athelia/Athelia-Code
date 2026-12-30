@@ -37,9 +37,11 @@ pub(super) fn real_dir(path: &Path) -> bool {
 pub(super) fn ensure_real_dir(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(_) => real_dir(path),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(path).is_ok() && real_dir(path)
-        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => match fs::create_dir(path) {
+            Ok(()) => real_dir(path),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => real_dir(path),
+            Err(_) => false,
+        },
         Err(_) => false,
     }
 }
@@ -52,8 +54,14 @@ pub(super) fn valid_memory_scope(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
 }
 
-fn ief_root() -> Option<PathBuf> {
-    Some(crate::dirs::data()?.join("ief"))
+fn snapshot_dir(dir_name: &str) -> Result<PathBuf, String> {
+    let data = crate::dirs::data().ok_or_else(|| "app data directory unavailable".to_owned())?;
+    let ief = data.join("ief");
+    let dir = ief.join(dir_name);
+    if !ensure_real_dir(&data) || !ensure_real_dir(&ief) || !ensure_real_dir(&dir) {
+        return Err("snapshot directory unavailable".to_owned());
+    }
+    Ok(dir)
 }
 
 fn invalidate_regular(dir: &Path, name: &str) {
@@ -108,11 +116,7 @@ fn write_regular(dir: &Path, name: &str, bytes: &[u8]) -> bool {
 }
 
 fn write_snapshot(dir_name: &str, text: &str) -> Result<(), String> {
-    let ief = ief_root().ok_or_else(|| "app data directory unavailable".to_owned())?;
-    let dir = ief.join(dir_name);
-    if !ensure_real_dir(&ief) || !ensure_real_dir(&dir) {
-        return Err("snapshot directory unavailable".to_owned());
-    }
+    let dir = snapshot_dir(dir_name)?;
     if text.len() > MAX_SNAPSHOT_BYTES {
         invalidate_regular(&dir, SNAPSHOT_FILE);
         return Err("snapshot is too large".to_owned());
@@ -128,8 +132,6 @@ fn write_snapshot(dir_name: &str, text: &str) -> Result<(), String> {
 /// plugin. The path derives from app data (never env/workspace config); malformed/oversized input
 /// fails closed and any write failure invalidates the stale snapshot.
 pub(crate) fn publish_trust_snapshot(trusted: &[String]) -> Result<(), String> {
-    let ief = ief_root().ok_or_else(|| "app data directory unavailable".to_owned())?;
-    let dir = ief.join(TRUST_SNAPSHOT_DIR);
     let mut roots = std::collections::BTreeSet::new();
     for raw in trusted {
         if raw.is_empty()
@@ -141,7 +143,7 @@ pub(crate) fn publish_trust_snapshot(trusted: &[String]) -> Result<(), String> {
         }
         roots.insert(raw.clone());
         if roots.len() > MAX_TRUSTED_ROOTS {
-            if ensure_real_dir(&ief) && ensure_real_dir(&dir) {
+            if let Ok(dir) = snapshot_dir(TRUST_SNAPSHOT_DIR) {
                 invalidate_regular(&dir, SNAPSHOT_FILE);
             }
             return Err("trust snapshot has too many roots".to_owned());
