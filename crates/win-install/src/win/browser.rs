@@ -60,10 +60,10 @@ fn profile_is_isolated() -> bool {
     let profile = folders::profile();
     let local = folders::local_app_data();
     let roaming = folders::roaming_app_data();
+    let temp = local.as_ref().map(|dir| dir.join("Temp"));
     let redirected = |name: &str, expected: Option<&Path>| {
         match (std::env::var_os(name), expected) {
             (Some(value), Some(expected)) => !same_dir(Path::new(&value), expected),
-            (None, Some(_)) => true,
             _ => false,
         }
     };
@@ -71,6 +71,8 @@ fn profile_is_isolated() -> bool {
         || redirected("HOME", profile.as_deref())
         || redirected("LOCALAPPDATA", local.as_deref())
         || redirected("APPDATA", roaming.as_deref())
+        || redirected("TEMP", temp.as_deref())
+        || redirected("TMP", temp.as_deref())
 }
 
 fn regular_environment(command: &mut Command) -> Result<(), String> {
@@ -112,7 +114,7 @@ pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
     if url.is_empty() || url.chars().any(char::is_control) || !valid_scheme(url) {
         return Err("invalid external URL".to_owned());
     }
-    let explorer = folders::windows()
+    let explorer = folders::windows_directory()
         .map(|dir| dir.join("explorer.exe"))
         .filter(|path| path.is_file())
         .ok_or("Windows Explorer unavailable")?;

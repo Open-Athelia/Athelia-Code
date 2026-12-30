@@ -90,7 +90,7 @@ pub fn taskbar_pins() -> Option<PathBuf> {
 }
 
 /// The Windows directory, where `explorer.exe` lives.
-pub fn windows() -> Option<PathBuf> {
+pub fn windows_directory() -> Option<PathBuf> {
     known(&FOLDERID_Windows)
 }
 
