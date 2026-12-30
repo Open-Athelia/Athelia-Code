@@ -278,7 +278,7 @@ pub(super) fn notice_for(code: &str) -> String {
             "The saved Athelia connection could not be used. Reconnect in your browser.".to_owned()
         }
         "network_error" => "Could not reach the Athelia server. Check your connection and try again.".to_owned(),
-        "origin_unconfigured" | "account_not_configured" => "Athelia connection is unavailable because this app has no explicit trusted account address configured.".to_owned(),
+        "origin_unconfigured" | "account_not_configured" => "Athelia sign-in is unavailable: no trusted account address is configured. For local preview, launch with start-local-preview.cmd; otherwise set ATHELIA_ACCOUNT_URL to an explicit trusted endpoint.".to_owned(),
         "origin_changed" => "The configured Athelia account changed. Start again.".to_owned(),
         "inference_unsupported" => "This Athelia server does not support desktop inference connection yet. Connection is unavailable.".to_owned(),
         "revoked" | "expired" => "The Athelia inference connection was revoked or expired. Reconnect to continue.".to_owned(),

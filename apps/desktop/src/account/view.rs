@@ -563,19 +563,21 @@ pub(crate) fn section(s: &App, p: &Pal) -> El {
                         .w_full(),
                 );
             }
-            content = content.child(
-                row()
-                    .key("athelia-account-actions")
-                    .gap(8.0)
-                    .child(action_button(
-                        p,
-                        "athelia-account-signin",
-                        t!("rune.athelia.account.sign_in_browser").to_owned(),
-                        true,
-                        !configured,
-                        |s, tx| crate::account::inference::continue_connect(s, tx),
-                    )),
-            );
+            if configured {
+                content = content.child(
+                    row()
+                        .key("athelia-account-actions")
+                        .gap(8.0)
+                        .child(action_button(
+                            p,
+                            "athelia-account-signin",
+                            t!("rune.athelia.account.sign_in_browser").to_owned(),
+                            true,
+                            false,
+                            |s, tx| crate::account::inference::continue_connect(s, tx),
+                        )),
+                );
+            }
             content
         }
         State::Starting { .. } => col()
@@ -627,24 +629,29 @@ pub(crate) fn section(s: &App, p: &Pal) -> El {
         State::SigningOut { profile } => {
             profile_view(s, p, profile, None, Some(t!("rune.athelia.account.signing_out")), false)
         }
-        State::Failing { message } => col()
-            .key("athelia-account-failing")
-            .w_full()
-            .gap(10.0)
-            .child(text(message.clone()).font(BODY).color(p.warning).wrap().w_full())
-            .child(
-                row()
-                    .key("athelia-account-actions")
-                    .gap(8.0)
-                    .child(action_button(
-                        p,
-                        "athelia-account-retry",
-                        t!("rune.athelia.account.sign_in_browser").to_owned(),
-                        true,
-                        !configured,
-                        |s, tx| crate::account::inference::continue_connect(s, tx),
-                    )),
-            ),
+        State::Failing { message } => {
+            let mut content = col()
+                .key("athelia-account-failing")
+                .w_full()
+                .gap(10.0)
+                .child(text(message.clone()).font(BODY).color(p.warning).wrap().w_full());
+            if configured {
+                content = content.child(
+                    row()
+                        .key("athelia-account-actions")
+                        .gap(8.0)
+                        .child(action_button(
+                            p,
+                            "athelia-account-retry",
+                            t!("rune.athelia.account.sign_in_browser").to_owned(),
+                            true,
+                            false,
+                            |s, tx| crate::account::inference::continue_connect(s, tx),
+                        )),
+                );
+            }
+            content
+        }
     };
     design::card_surface(p)
         .key(CARD_KEY)

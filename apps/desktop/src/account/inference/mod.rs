@@ -469,11 +469,22 @@ pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
             "Verifying the saved connection before messages can be sent.".to_owned(),
             false,
         ),
-        State::Disconnected { notice, .. } => (
-            "Sign in with browser to send messages".to_owned(),
-            notice.clone().unwrap_or_else(|| "Sign in with your browser and approve Athelia inference. Your draft is kept exactly as typed.".to_owned()),
-            true,
-        ),
+        State::Disconnected { notice, .. } => {
+            let configured = crate::account::http::configured_endpoint().is_some() && crate::account::http::configured_web_origin().is_some();
+            if configured {
+                (
+                    "Sign in with browser to send messages".to_owned(),
+                    notice.clone().unwrap_or_else(|| "Sign in with your browser and approve Athelia inference. Your draft is kept exactly as typed.".to_owned()),
+                    true,
+                )
+            } else {
+                (
+                    "Athelia sign-in is not configured".to_owned(),
+                    "Athelia sign-in is unavailable: no trusted account address is configured. For local preview, launch with start-local-preview.cmd; otherwise set ATHELIA_ACCOUNT_URL to an explicit trusted endpoint.".to_owned(),
+                    false,
+                )
+            }
+        }
         State::StartingBrowser { .. } | State::WaitingBrowser { .. } => (
             "Finish signing in in your browser".to_owned(),
             "Finish sign-in and the Athelia consent page in your browser; this window will continue automatically.".to_owned(),

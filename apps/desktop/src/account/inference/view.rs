@@ -94,7 +94,10 @@ fn state_actions(s: &App, p: &Pal) -> (String, String, Vec<El>) {
         ),
         State::Disconnected { notice, .. } => {
             let configured = crate::account::http::configured_endpoint().is_some() && crate::account::http::configured_web_origin().is_some();
-            let mut actions = vec![action_button(p, "athelia-connect-start", "Sign in with browser", true, !configured, |s, tx| continue_connect(s, tx))];
+            let mut actions = Vec::new();
+            if configured {
+                actions.push(action_button(p, "athelia-connect-start", "Sign in with browser", true, false, |s, tx| continue_connect(s, tx)));
+            }
             actions.push(action_button(p, "athelia-connect-close", "Not now", false, false, |s, tx| close_connect(s, tx)));
             (
                 "Sign in to Athelia".to_owned(),
