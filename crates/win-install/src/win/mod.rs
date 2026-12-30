@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::{EXE, OPENCODE_SCHEME, Product};
 
+mod browser;
 mod electron;
 pub(crate) mod folders;
 mod location;
@@ -16,6 +17,7 @@ mod registry;
 mod scheme;
 mod shortcut;
 
+pub use browser::open_url_in_default_browser;
 pub use location::InstallLocation;
 pub use process::{close_running, file_sha256, raw_command_line, running_under};
 pub use ready::{

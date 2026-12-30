@@ -1649,6 +1649,7 @@ dependencies = [
  "browser-policy",
  "rune",
  "serde_json",
+ "win-install",
 ]
 
 [[package]]

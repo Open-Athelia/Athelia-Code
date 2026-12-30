@@ -89,6 +89,11 @@ pub fn taskbar_pins() -> Option<PathBuf> {
     Some(known(&FOLDERID_RoamingAppData)?.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"))
 }
 
+/// The Windows directory, where `explorer.exe` lives.
+pub fn windows() -> Option<PathBuf> {
+    known(&FOLDERID_Windows)
+}
+
 /// `%LOCALAPPDATA%`, where Windows says it is (no environment variable steers it).
 pub fn local_app_data() -> Option<PathBuf> {
     known(&FOLDERID_LocalAppData)
