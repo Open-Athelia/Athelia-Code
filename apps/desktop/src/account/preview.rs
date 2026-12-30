@@ -9,7 +9,7 @@ pub(super) fn friendly_error(code: &str) -> String {
     match code {
         "network_error" => "Could not reach the Athelia account server. Check your connection and try again.".to_owned(),
         "account_not_configured" | "origin_unconfigured" | "oauth_not_configured" => {
-            "Browser sign-in is not configured. For local preview, launch with start-local-preview.cmd; otherwise set ATHELIA_ACCOUNT_URL to an explicit trusted account origin.".to_owned()
+            "Athelia sign-in is unavailable because the configured account address is not a trusted HTTPS origin. Remove or correct ATHELIA_ACCOUNT_URL and ATHELIA_ACCOUNT_WEB_ORIGIN.".to_owned()
         }
         "not_found" => "The device credential was not found on the server; it may already be invalid. Check the account console if unsure.".to_owned(),
         "origin_changed" => "The configured Athelia account server changed. Sign in again.".to_owned(),

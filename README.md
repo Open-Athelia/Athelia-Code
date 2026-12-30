@@ -16,6 +16,8 @@ cargo build --locked -p opencode-desktop --bin opencode-desktop --no-default-fea
 
 The output is `target/debug/opencode-desktop.exe`. The manual Windows preview workflow names its unsigned artifact `athelia.exe`. The desktop-only build requires a compatible local sidecar for coding sessions. Use disposable workspaces while testing.
 
+Account sign-in defaults to the live same-origin Athelia website, console, API and gateway at `https://openathelia.com`; the OAuth PKCE S256 callback remains an ephemeral `http://127.0.0.1:<port>/athelia/desktop/callback` loopback listener and the managed sidecar remains loopback-only. Isolated tests and local development can override the account origins with `ATHELIA_ACCOUNT_URL` and `ATHELIA_ACCOUNT_WEB_ORIGIN`; invalid overrides fail closed. A build-time `ATHELIA_DEFAULT_ACCOUNT_URL` override is also supported.
+
 ## Attribution
 
 The original OpenCode (Rune) code is copyright 2026 Anomaly. Fork modifications are copyright 2026 Open-Athelia contributors. See [LICENSE](LICENSE) for the MIT license and [third-party notices](THIRD_PARTY_NOTICES.md) for component licenses. Both bundled mimalloc source versions retain their respective MIT license files under `vendor/libmimalloc-sys/c_src/mimalloc/`. Upstream names remain in package identifiers and source paths for compatibility. This fork is maintained independently by Open-Athelia.

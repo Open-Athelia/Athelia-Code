@@ -586,7 +586,7 @@ pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
             } else {
                 (
                     "Athelia sign-in is not configured".to_owned(),
-                    "Athelia sign-in is unavailable: no trusted account address is configured. For local preview, launch with start-local-preview.cmd; otherwise set ATHELIA_ACCOUNT_URL to an explicit trusted endpoint.".to_owned(),
+                    "Athelia sign-in is unavailable because the configured account address is not a trusted HTTPS origin. Remove or correct ATHELIA_ACCOUNT_URL and ATHELIA_ACCOUNT_WEB_ORIGIN.".to_owned(),
                     false,
                 )
             }

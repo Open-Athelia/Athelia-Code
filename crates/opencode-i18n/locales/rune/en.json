@@ -858,7 +858,7 @@
   "rune.athelia.account.storage_note": "In normal use, your account sign-in and device-bound inference key are kept only in your operating system's protected credential store. There is no plaintext fallback, and they never enter prompts or URLs.",
   "rune.athelia.account.storage_note_memory": "This preview run keeps your account sign-in and device-bound inference key only in memory until you quit Athelia. Signing in again is required after a restart.",
   "rune.athelia.account.independent_note": "Account sign-in is separate from local activity sharing and from external model provider keys.",
-  "rune.athelia.account.not_configured": "Browser sign-in is not configured for this app. For the local preview, start the local account services and launch with start-local-preview.cmd. Otherwise set ATHELIA_ACCOUNT_URL (and optionally ATHELIA_ACCOUNT_WEB_ORIGIN) to explicit trusted endpoints; no domain is assumed.",
+  "rune.athelia.account.not_configured": "Browser sign-in is unavailable because the configured account address is not a trusted HTTPS origin. Remove or correct ATHELIA_ACCOUNT_URL (and optionally ATHELIA_ACCOUNT_WEB_ORIGIN).",
   "rune.athelia.account.checking_saved": "Checking for a saved sign-in in protected storage…",
   "rune.athelia.account.signed_out_copy": "Sign in with your browser to view this account, usage and limits here. Your password is entered in the browser, never in this window.",
   "rune.athelia.account.sign_in_browser": "Sign in with browser",

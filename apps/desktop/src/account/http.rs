@@ -1,10 +1,11 @@
 //! Off-UI-thread HTTP and OS credential-store work for Athelia account sign-in.
 //!
-//! The account API origin is explicit, with no assumed production or preview domain: runtime
-//! `ATHELIA_ACCOUNT_URL` wins, otherwise the validated compile-time `ATHELIA_DEFAULT_ACCOUNT_URL`
-//! only when the build was explicitly configured with one. Invalid values fail closed and an
-//! unconfigured build disables sign-in with local launch help. Browser pages use the canonical API
-//! origin unless the independent `ATHELIA_ACCOUNT_WEB_ORIGIN` is configured.
+//! The account API origin defaults to the live public Athelia origin (`https://openathelia.com`).
+//! Runtime `ATHELIA_ACCOUNT_URL` wins; otherwise the validated compile-time
+//! `ATHELIA_DEFAULT_ACCOUNT_URL` overrides the default when a build explicitly sets it. Invalid
+//! values fail closed and disable sign-in. Browser pages use the canonical API origin unless the
+//! independent `ATHELIA_ACCOUNT_WEB_ORIGIN` is configured; the live website, console, API and
+//! gateway are same-origin, while the PKCE callback stays on loopback.
 //! Requests never follow redirects, use a short timeout, and run off the UI thread.
 //!
 //! The per-device credential is stored only in the native host namespace
@@ -30,6 +31,10 @@ const DEVICE_SCOPE: &str = "athelia.device.read";
 const ACCOUNT_URL_ENV: &str = "ATHELIA_ACCOUNT_URL";
 const ACCOUNT_WEB_ORIGIN_ENV: &str = "ATHELIA_ACCOUNT_WEB_ORIGIN";
 const CLIENT_NAME_ENV: &str = "ATHELIA_ACCOUNT_CLIENT_NAME";
+/// Live public website/console/API/gateway origin (same-origin). Isolated tests and local
+/// development override the API origin with `ATHELIA_ACCOUNT_URL`; the PKCE callback is always
+/// an ephemeral `127.0.0.1` loopback listener.
+const DEFAULT_ACCOUNT_URL: &str = "https://openathelia.com";
 
 /// Exact existing console pages supported as browser targets.
 const VERIFY_PATH: &str = "/console?device=1";
@@ -116,12 +121,12 @@ pub(super) fn canonical_origin(raw: &str) -> Option<String> {
 
 /// The account API origin: an explicit runtime `ATHELIA_ACCOUNT_URL` always wins (and fails
 /// closed when invalid); otherwise an explicitly configured compile-time
-/// `ATHELIA_DEFAULT_ACCOUNT_URL` is used. No domain is assumed: unset/invalid returns `None`, so
-/// sign-in stays disabled with local launch guidance.
+/// `ATHELIA_DEFAULT_ACCOUNT_URL` overrides the live default `https://openathelia.com`. Invalid
+/// values still return `None` so sign-in stays disabled rather than trusting a bad origin.
 pub(super) fn configured_endpoint() -> Option<Endpoint> {
     let raw = match std::env::var_os(ACCOUNT_URL_ENV) {
         Some(value) => value.to_str()?.to_owned(),
-        None => option_env!("ATHELIA_DEFAULT_ACCOUNT_URL")?.to_owned(),
+        None => option_env!("ATHELIA_DEFAULT_ACCOUNT_URL").unwrap_or(DEFAULT_ACCOUNT_URL).to_owned(),
     };
     canonical_origin(&raw).map(|origin| Endpoint { origin })
 }

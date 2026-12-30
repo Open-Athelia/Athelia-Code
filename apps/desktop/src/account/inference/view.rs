@@ -105,7 +105,7 @@ fn state_actions(s: &App, p: &Pal) -> (String, String, Vec<El>) {
                     if configured {
                         "Sign in with your browser and approve Athelia inference. Your draft is kept; no message is sent yet.".to_owned()
                     } else {
-                        "Athelia sign-in is unavailable: no trusted account address is configured. For local preview, launch with start-local-preview.cmd; otherwise set ATHELIA_ACCOUNT_URL to an explicit trusted endpoint.".to_owned()
+                        "Athelia sign-in is unavailable because the configured account address is not a trusted HTTPS origin. Remove or correct ATHELIA_ACCOUNT_URL and ATHELIA_ACCOUNT_WEB_ORIGIN.".to_owned()
                     }
                 }),
                 actions,
