@@ -80,8 +80,8 @@ pub fn record(kind: &str, fields: &[(&str, &str)]) -> bool {
 
 /// Opens `url` in the system's default browser or mail app, or records it instead when recording
 /// is on. Every external link in the app goes through here, so none can skip the record. On
-/// Windows the default browser is opened through Explorer with the user's regular profile
-/// environment, never an isolated preview profile or private/browser switches.
+/// Windows the default browser is opened through the Windows shell URL handler with the user's
+/// regular profile environment, never an isolated preview profile or private/browser switches.
 #[allow(clippy::disallowed_methods)]
 pub fn open_url(tx: &mut rune::Tx, url: &str) -> bool {
     if record("openExternal", &[("url", url)]) {

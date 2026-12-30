@@ -3,10 +3,10 @@
 //! The app can run inside an isolated preview environment (`RUNE_DIRS_ROOT` and temporary
 //! `USERPROFILE`/`LOCALAPPDATA`/`APPDATA`/`TEMP`, proxy, and OpenCode variables). Launching the
 //! browser directly from that process would make it inherit those overrides and create or use an
-//! isolated browser profile instead of the user's own. Hand the URL to Explorer with the regular
-//! user profile folders restored and the app-only isolation variables removed, so the OS default
-//! browser keeps its own profile and account choice. No profile, account, private/incognito, or
-//! user-data switches are ever added.
+//! isolated browser profile instead of the user's own. Hand the URL to the Windows shell's URL
+//! handler (`url.dll,FileProtocolHandler`) with the regular user profile folders restored and the
+//! app-only isolation variables removed, so the OS default browser keeps its own profile and
+//! account choice. No profile, account, private/incognito, or user-data switches are ever added.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -107,23 +107,28 @@ fn valid_scheme(url: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
 }
 
-/// Opens `url` through Explorer in the user's regular environment. The caller has already
-/// validated the URL against the external-open policy; this only guards Explorer switches and
-/// malformed input.
+/// Opens `url` through the Windows shell URL handler in the user's regular environment. The
+/// caller has already validated the URL against the external-open policy; this only guards
+/// malformed input and passes the URL as a single argument (no shell command line splitting).
 pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
     if url.is_empty() || url.chars().any(char::is_control) || !valid_scheme(url) {
         return Err("invalid external URL".to_owned());
     }
-    let explorer = folders::windows_directory()
-        .map(|dir| dir.join("explorer.exe"))
+    let rundll32 = folders::windows_directory()
+        .map(|dir| dir.join("System32").join("rundll32.exe"))
         .filter(|path| path.is_file())
-        .ok_or("Windows Explorer unavailable")?;
-    let mut command = Command::new(explorer);
+        .ok_or("Windows URL handler unavailable")?;
+    let mut command = Command::new(rundll32);
     command
+        .arg("url.dll,FileProtocolHandler")
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     regular_environment(&mut command)?;
-    command.spawn().map(|_| ()).map_err(|e| format!("could not open default browser: {e}"))
+    match command.status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("could not open default browser ({status})")),
+        Err(error) => Err(format!("could not open default browser: {error}")),
+    }
 }
