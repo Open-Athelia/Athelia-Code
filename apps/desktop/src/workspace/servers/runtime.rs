@@ -397,7 +397,7 @@ pub fn reported(probe: &opencode_servers::health::Probe) {
 fn server_for(conn: &ServerConn, own: Option<&Server>) -> Server {
     let key = conn.key();
     let Some(http) = conn.http().filter(|_| !conn.builtin()) else {
-        return own.cloned().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER)).with_scope(key.as_str());
+        return own.cloned().unwrap_or_else(|| Server::new(crate::launch::local_default_base())).with_scope(key.as_str());
     };
     // Added and plugin servers have the same passive page readers as the initial server.
     let server = http.apply_auth(Server::anonymous(&http.url)).with_scope(key.as_str());
@@ -646,7 +646,7 @@ fn new_half(s: &mut App, key: &ServerKey, adopt: bool) -> (Meta, Half) {
     let allow_send = matches!(*Tracked::untracked(&s.source), Source::Live { allow_send: true, .. });
     let (meta, server) = match &listed {
         Some(l) => (Meta { listing: Listing::Listed(l.attempt), base: l.server.base.clone(), auth: l.server.auth_header().map(str::to_owned) }, l.server.clone().with_scope(key.as_str())),
-        None if key.is_sidecar() => (Meta::default(), own_server().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER)).with_scope(key.as_str())),
+        None if key.is_sidecar() => (Meta::default(), own_server().unwrap_or_else(|| Server::new(crate::launch::local_default_base())).with_scope(key.as_str())),
         None => (Meta::default(), Server::new(&format!("http://{}.invalid", key.as_str().replace([':', '/'], "-"))).with_remote_files().with_scope(key.as_str())),
     };
     let phase = if listed.is_some() { crate::launch::Phase::Waiting { beta_tabs: false, fallback_fixture: false } } else { crate::launch::Phase::Unlisted };

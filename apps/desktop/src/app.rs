@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender};
 
 use opencode_kernel::Slot;
-use opencode_kit::client::{DEFAULT_SERVER, Request, Server, Write};
+use opencode_kit::client::{Request, Server, Write};
 use opencode_kit::model::{Inbox, Message, Pending, Project, SessionInfo, Transcript};
 use opencode_kit::servers::ServerKey;
 use rune::{KeyEvent, TextEdit, Tracked, Tx, Waker};
@@ -448,7 +448,7 @@ impl App {
             let beta = !local_disabled
                 && self.window.fresh
                 && !crate::storage::seed_deferred()
-                && server.base == DEFAULT_SERVER;
+                && crate::launch::is_default_local_base(&server.base);
             match saved_tabs
                 .or_else(|| (beta && !deferred && crate::storage::is_ready()).then(tabs::from_beta).flatten())
             {

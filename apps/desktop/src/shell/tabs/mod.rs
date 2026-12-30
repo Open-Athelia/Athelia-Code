@@ -405,7 +405,7 @@ pub fn load_projects_for_key(key: &ServerKey, server_base: &str) -> Option<Vec<S
 /// The scope Desktop keys a server's projects by (`ServerKey::scope`): the app's own server's
 /// is `local`.
 fn scope(server: &str) -> String {
-    let key = if crate::servers::runtime::own_server().is_some_and(|s| s.base == server) || server == opencode_kit::client::DEFAULT_SERVER { ServerKey::sidecar() } else { ServerKey::new(server) };
+    let key = if crate::servers::runtime::own_server().is_some_and(|s| s.base == server) || crate::launch::is_default_local_base(server) { ServerKey::sidecar() } else { ServerKey::new(server) };
     key.scope().to_string()
 }
 

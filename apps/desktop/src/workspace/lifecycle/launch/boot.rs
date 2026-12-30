@@ -238,19 +238,42 @@ pub fn apply_app_icon() {
     }
 }
 
+/// A closed loopback placeholder for a managed sidecar that has not published its ephemeral
+/// endpoint yet. Using it (instead of `DEFAULT_SERVER` / `:4096`) keeps startup requests and
+/// health probes away from a host OpenCode server.
+pub(crate) const UNREADY_LOCAL_SERVER: &str = "http://127.0.0.1:0";
+
+/// Whether `base` names the app's default local server: the legacy `:4096` default or, while a
+/// scoped managed sidecar starts, its closed loopback placeholder.
+pub(crate) fn is_default_local_base(base: &str) -> bool {
+    base == opencode_kit::client::DEFAULT_SERVER
+        || (opencode_kit::local_service::has_scoped_roots() && base == UNREADY_LOCAL_SERVER)
+}
+
+/// The local default while no managed sidecar is published: a closed loopback placeholder under
+/// scoped roots so runtime fallbacks never probe a host server on `:4096`.
+pub(crate) fn local_default_base() -> &'static str {
+    if opencode_kit::local_service::has_scoped_roots() { UNREADY_LOCAL_SERVER } else { opencode_kit::client::DEFAULT_SERVER }
+}
+
 /// Initial server target: `--server` if passed, otherwise `:4096` (plus `service.json` discovery
-/// immediately when `on_ready` won't run, such as `--live --snap`).
+/// immediately when `on_ready` won't run, such as `--live --snap`). Windowed managed launches
+/// wait for the app-owned sidecar on a closed loopback placeholder instead of probing host `:4096`.
 pub fn initial_server() -> Server {
     let explicit = crate::arg("--server");
-    // This connection is also cloned by restore, prefetch and reconnect. Negotiating media
-    // references can initialize a server location and count it as a project visit. A shared
-    // reader must therefore take ordinary message payloads, including for the initial page.
-    let server = Server::new(&explicit.unwrap_or_else(opencode_kit::client::default_server));
-    if !crate::servers::has_explicit_server() && !crate::servers::local_server_disabled() && !deferred() {
-        opencode_kit::local_service::discover_local_server(&server)
-    } else {
-        server
+    if explicit.is_none()
+        && !crate::servers::has_explicit_server()
+        && !crate::servers::local_server_disabled()
+    {
+        if !deferred() {
+            let server = Server::new(&opencode_kit::client::default_server());
+            return opencode_kit::local_service::discover_local_server(&server);
+        }
+        if opencode_kit::local_service::has_scoped_roots() {
+            return Server::anonymous(UNREADY_LOCAL_SERVER);
+        }
     }
+    Server::new(&explicit.unwrap_or_else(opencode_kit::client::default_server))
 }
 
 /// `main`, for runs that call `on_ready`: the server reads wait for it.

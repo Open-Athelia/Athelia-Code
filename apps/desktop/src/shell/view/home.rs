@@ -602,7 +602,7 @@ fn no_server_home(s: &App, p: &Pal) -> El {
         (None, crate::Source::Fixture) => opencode_kit::client::DEFAULT_SERVER,
     };
     // Only the local default is a server to start; any other address is one to reach.
-    let local = addr == opencode_kit::client::DEFAULT_SERVER;
+    let local = crate::launch::is_default_local_base(addr);
     let checking = crate::launch::checking(s);
     let copy_key = "no-server-copy";
     let cmd_row = row()

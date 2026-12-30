@@ -33,6 +33,7 @@ pub use boot::exit_after_appimage_install_if_asked;
 #[cfg(target_os = "macos")]
 pub use update_ready::stage_warm_if_asked;
 pub use boot::{Accepted, FIRST_PATIENCE, First, GRACE, Ready, defer, deferred, initial_server, window_title};
+pub(crate) use boot::{is_default_local_base, local_default_base};
 #[cfg(not(target_arch = "wasm32"))]
 pub use boot::{apply_app_icon, attach_console, head_start, instance_id, print_version_if_asked, product, unwind_check_if_asked, write_profile};
 
@@ -345,7 +346,7 @@ pub fn setup(s: &mut App) {
 }
 
 fn probe_grace(s: &App, server: &str) -> Duration {
-    if server == opencode_kit::servers::ServerKey::SIDECAR || server == opencode_kit::client::DEFAULT_SERVER || s.launch.grace.is_some() {
+    if server == opencode_kit::servers::ServerKey::SIDECAR || is_default_local_base(server) || s.launch.grace.is_some() {
         s.launch.grace.unwrap_or(GRACE)
     } else {
         Duration::ZERO
