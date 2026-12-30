@@ -58,7 +58,10 @@ fn snapshot_dir(dir_name: &str) -> Result<PathBuf, String> {
     let data = crate::dirs::data().ok_or_else(|| "app data directory unavailable".to_owned())?;
     let ief = data.join("ief");
     let dir = ief.join(dir_name);
-    if !ensure_real_dir(&data) || !ensure_real_dir(&ief) || !ensure_real_dir(&dir) {
+    // At startup the scratch root's `data` parent may not exist yet; create the app data root
+    // (and any missing parent) before the strict real-directory checks below.
+    let data_ready = real_dir(&data) || (fs::create_dir_all(&data).is_ok() && real_dir(&data));
+    if !data_ready || !ensure_real_dir(&ief) || !ensure_real_dir(&dir) {
         return Err("snapshot directory unavailable".to_owned());
     }
     Ok(dir)
