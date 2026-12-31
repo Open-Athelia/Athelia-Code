@@ -16,6 +16,7 @@ mod view;
 mod review;
 mod jobs;
 pub mod manage;
+mod prepare;
 pub use view::{header_action, view};
 pub use jobs::{job_check_updates, job_descriptor, job_install, job_load_installed, job_search, job_set_enabled, job_uninstall};
 
@@ -659,7 +660,7 @@ pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut T
                 review.status = match result {
                     Err(error) => ReviewStatus::Unavailable(error.user_message()),
                     Ok(fetched) => {
-                        let mut host_error = fetched.descriptor.validate(&HostFacts::current(allow_loopback_http), Some(&listing_id)).err();
+                        let mut host_error = fetched.descriptor.validate(&HostFacts::current(allow_loopback_http), Some(listing_id.as_str())).err();
                         if let Some(kind) = entry_kind {
                             if InstallKind::parse(&fetched.descriptor.kind) != Some(kind) {
                                 host_error = Some("The install descriptor kind does not match the catalog entry type.".to_owned());
@@ -696,10 +697,10 @@ pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut T
                         st.operation = OperationState::Idle;
                         st.notice = Some((
                             match action {
-                                OpKind::Install => format!("Installed {} {}.", item.as_ref().map(|i| i.name.as_str()).unwrap_or(&listing_id), item.as_ref().map(|i| i.version.as_str()).unwrap_or("")),
-                                OpKind::Update => format!("Updated {} to {}.", item.as_ref().map(|i| i.name.as_str()).unwrap_or(&listing_id), item.as_ref().map(|i| i.version.as_str()).unwrap_or("")),
-                                OpKind::Enable => format!("Enabled {}.", item.as_ref().map(|i| i.name.as_str()).unwrap_or(&listing_id)),
-                                OpKind::Disable => format!("Disabled {}.", item.as_ref().map(|i| i.name.as_str()).unwrap_or(&listing_id)),
+                                OpKind::Install => format!("Installed {} {}.", item.as_ref().map(|i| i.name.as_str()).unwrap_or(listing_id.as_str()), item.as_ref().map(|i| i.version.as_str()).unwrap_or("")),
+                                OpKind::Update => format!("Updated {} to {}.", item.as_ref().map(|i| i.name.as_str()).unwrap_or(listing_id.as_str()), item.as_ref().map(|i| i.version.as_str()).unwrap_or("")),
+                                OpKind::Enable => format!("Enabled {}.", item.as_ref().map(|i| i.name.as_str()).unwrap_or(listing_id.as_str())),
+                                OpKind::Disable => format!("Disabled {}.", item.as_ref().map(|i| i.name.as_str()).unwrap_or(listing_id.as_str())),
                                 OpKind::Uninstall => "Uninstalled the marketplace entry and left user files untouched.".to_owned(),
                             },
                             false,

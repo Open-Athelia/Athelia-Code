@@ -218,7 +218,7 @@ pub struct SourceInfo {
 }
 
 impl SourceInfo {
-    pub fn link(&self) -> &str {
+    pub fn link_text(&self) -> &str {
         self.url
             .as_deref()
             .or_else(|| self.repo.as_deref())
@@ -316,17 +316,27 @@ pub struct Entry {
     pub date_source: Option<String>,
     pub source_refs: Vec<SourceRef>,
     pub source_labels: Vec<String>,
+    pub ecosystems: Vec<String>,
+    pub install_eligible: Option<bool>,
+    pub browse_only: Option<bool>,
     pub install_policy: Value,
     pub _relevance: Option<f64>,
 }
 
 impl Entry {
-    /// `Some(kind)` only when the catalog entry is marked portable and matches the supported
-    /// install descriptor kind/compatibility exactly. DSH, Pi and unknown entries stay
-    /// metadata-only and are refused before any descriptor fetch or download.
+    /// `Some(kind)` only when the catalog entry matches a supported install descriptor
+    /// kind/compatibility and is not browse-only. OpenCode plugin listings may report
+    /// `portable:false` (host-specific plugins) and remain candidates; DSH, Pi and unknown
+    /// entries stay metadata-only and are refused before any descriptor fetch or download.
     pub fn installable_kind(&self) -> Option<InstallKind> {
         let kind = InstallKind::parse(&self.kind)?;
-        (self.portable && self.compatibility.eq_ignore_ascii_case(kind.compatibility())).then_some(kind)
+        if self.browse_only == Some(true) || !self.compatibility.eq_ignore_ascii_case(kind.compatibility()) {
+            return None;
+        }
+        if kind != InstallKind::OpenCodePlugin && !self.portable {
+            return None;
+        }
+        Some(kind)
     }
 
     pub fn kind_label(&self) -> String {
@@ -353,6 +363,9 @@ impl Entry {
                 out.push(value);
             }
         };
+        for ecosystem in &self.ecosystems {
+            push(ecosystem);
+        }
         if let Some(package) = &self.package {
             push(&package.ecosystem);
         }
@@ -455,7 +468,7 @@ impl SearchResponse {
         if self.catalog_schema != CATALOG_SCHEMA {
             return Err("server catalog schema is not athelia.marketplace.catalog.v1".to_owned());
         }
-        if self.read_only != true || self.ai_search || self.personalized || self.deterministic != true {
+        if !self.read_only || self.ai_search || self.personalized || !self.deterministic {
             return Err("server response is not a static deterministic read-only search result".to_owned());
         }
         if self.install_actions {

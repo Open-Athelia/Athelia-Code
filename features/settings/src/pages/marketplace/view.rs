@@ -94,7 +94,7 @@ fn source_summary(p: &Pal, st: &State) -> El {
             .sources
             .iter()
             .map(|source| {
-                let link = source.link();
+                let link = source.link_text();
                 if link.is_empty() {
                     format!("{} ({})", if source.name.is_empty() { &source.id } else { &source.name }, source.license)
                 } else {

@@ -279,11 +279,11 @@ impl InstallDescriptor {
         if self.install.kind() != declared_kind {
             return Err("descriptor kind does not match its install recipe".to_owned());
         }
-        if self.name.trim().is_empty() || self.name.chars().count() > 120 {
+        if self.name.trim().is_empty() || self.name.chars().count() > 200 {
             return Err("descriptor name is missing or too long".to_owned());
         }
-        if self.summary.as_deref().is_some_and(|s| s.chars().count() > 400) {
-            return Err("descriptor summary is too long".to_owned());
+        if self.summary.as_deref().is_some_and(|s| s.chars().count() > 1000 || s.chars().any(char::is_control)) {
+            return Err("descriptor summary is too long or contains control characters".to_owned());
         }
         semver_tuple(&self.version).ok_or_else(|| "descriptor version must be an immutable x.y.z version".to_owned())?;
         if self.publisher.id.trim().is_empty() || self.publisher.name.trim().is_empty() {
@@ -320,8 +320,9 @@ impl InstallDescriptor {
     fn validate_license(&self) -> Result<(), String> {
         let license = &self.license;
         if license.spdx.trim().is_empty()
-            || license.spdx.chars().count() > 64
-            || !license.spdx.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'))
+            || license.spdx.trim() != license.spdx
+            || license.spdx.chars().count() > 100
+            || license.spdx.chars().any(char::is_control)
         {
             return Err("descriptor license spdx id is missing or invalid".to_owned());
         }
@@ -383,14 +384,14 @@ impl InstallDescriptor {
                 return Err(format!("descriptor capability `{capability}` is not recognized"));
             }
         }
-        if p.notes.as_deref().is_some_and(|n| n.chars().count() > 300) {
+        if p.notes.as_deref().is_some_and(|n| n.chars().count() > 1000) {
             return Err("descriptor permissions notes are too long".to_owned());
         }
         Ok(())
     }
 
     fn validate_credentials(&self) -> Result<(), String> {
-        if self.credentials.len() > 16 {
+        if self.credentials.len() > 64 {
             return Err("descriptor declares too many credentials".to_owned());
         }
         let mut seen: Vec<&str> = Vec::new();
@@ -402,7 +403,7 @@ impl InstallDescriptor {
                 return Err(format!("descriptor declares credential `{}` more than once", credential.name));
             }
             seen.push(&credential.name);
-            if credential.description.chars().count() > 200 {
+            if credential.description.chars().count() > 500 {
                 return Err("descriptor credential description is too long".to_owned());
             }
         }
@@ -410,7 +411,7 @@ impl InstallDescriptor {
     }
 
     fn validate_dependencies(&self) -> Result<(), String> {
-        if self.dependencies.len() > 64 {
+        if self.dependencies.len() > 128 {
             return Err("descriptor declares too many dependencies".to_owned());
         }
         for dependency in &self.dependencies {

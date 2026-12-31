@@ -10,7 +10,7 @@ use super::descriptor::HostFacts;
 use super::http;
 use super::install::{self, InstallApproval, InstallError, InstalledItem, ListingRef, WorkspaceScope};
 use super::manage;
-use super::model::{Query, SearchResponse};
+use super::model::Query;
 use super::OpKind;
 fn cache_lock(cache: &Arc<Mutex<SearchCache>>) -> std::sync::MutexGuard<'_, SearchCache> {
     cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner)

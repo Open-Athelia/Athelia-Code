@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::api::FetchedDescriptor;
 use super::archive::{self, ExtractedFile};
@@ -21,7 +21,7 @@ use super::model::InstallKind;
 
 pub const STATE_SCHEMA: &str = "athelia.marketplace.installed.v1";
 pub const STATE_DIR: &str = ".athelia/marketplace";
-const CONFIG_FILE: &str = "opencode.json";
+pub(super) const CONFIG_FILE: &str = "opencode.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceScope {
@@ -179,7 +179,7 @@ fn config_path(root: &Path) -> PathBuf {
     root.join(CONFIG_FILE)
 }
 
-fn display_path(path: &Path) -> String {
+pub(super) fn display_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
@@ -278,7 +278,7 @@ fn replace_file(tmp: &Path, target: &Path) -> std::io::Result<()> {
     fs::rename(tmp, target)
 }
 
-fn runtime_executable(name: &str) -> Option<PathBuf> {
+pub(super) fn runtime_executable(name: &str) -> Option<PathBuf> {
     if name != "node" {
         return None;
     }
@@ -293,7 +293,7 @@ fn runtime_executable(name: &str) -> Option<PathBuf> {
     None
 }
 
-fn runtime_missing(runtime: &str) -> InstallError {
+pub(super) fn runtime_missing(runtime: &str) -> InstallError {
     InstallError::new("runtime_missing", format!("The `{runtime}` runtime required by this descriptor is not available on this device."))
 }
 
@@ -426,7 +426,7 @@ fn mcp_entry<'a>(doc: &'a ConfigDoc, key: &str) -> Option<&'a Value> {
     doc.root.get("mcp")?.as_object()?.get("servers")?.as_object()?.get(key)
 }
 
-fn plugin_count(doc: &ConfigDoc, target: &str) -> Result<usize, InstallError> {
+pub(super) fn plugin_count(doc: &ConfigDoc, target: &str) -> Result<usize, InstallError> {
     match doc.root.get("plugins") {
         Some(Value::Array(items)) => Ok(items.iter().filter(|value| value.as_str() == Some(target)).count()),
         Some(_) => Err(InstallError::new("config_invalid", "The workspace opencode.json `plugins` value is not an array.")),
@@ -456,63 +456,6 @@ pub(super) fn check_config_current(doc: &ConfigDoc, item: &InstalledItem) -> Res
     }
 }
 
-/// Prepares the enabled-state config target for a new/updated install.
-fn prepare_config(root: &Path, listing: &ListingRef, descriptor: &InstallDescriptor, slug: &str, store_abs: &Path, existing: Option<&InstalledItem>) -> Result<ConfigBinding, InstallError> {
-    if listing.kind == InstallKind::Skill {
-        return Ok(ConfigBinding { file: String::new(), section: "skill".to_owned(), key: slug.to_owned(), target: Value::Null, created_outer: false, created_inner: false });
-    }
-    let entry = descriptor.install.entry().ok_or_else(|| InstallError::new("descriptor_rejected", "Descriptor has no entry file."))?;
-    let entry_abs = store_abs.join(entry);
-    match listing.kind {
-        InstallKind::McpServer => {
-            let runtime = descriptor.requires_runtime().ok_or_else(|| InstallError::new("descriptor_rejected", "MCP descriptor has no runtime."))?;
-            let node = runtime_executable(runtime).ok_or_else(|| runtime_missing(runtime))?;
-            let mut env = Map::new();
-            for credential in &descriptor.credentials {
-                env.insert(credential.name.clone(), Value::String(format!("{{env:{}}}", credential.name)));
-            }
-            let mut object = Map::new();
-            object.insert("type".to_owned(), Value::String("local".to_owned()));
-            object.insert("command".to_owned(), json!([display_path(&node), display_path(&entry_abs)]));
-            if !env.is_empty() {
-                object.insert("environment".to_owned(), Value::Object(env));
-            }
-            let key = format!("athelia-marketplace-{slug}");
-            let doc = load_config(root)?;
-            if let Some(item) = existing {
-                check_config_current(&doc, item)?;
-            } else {
-                match doc.root.get("mcp") {
-                    Some(Value::Object(mcp)) => match mcp.get("servers") {
-                        Some(Value::Object(servers)) => {
-                            if servers.contains_key(&key) {
-                                return Err(InstallError::new("config_conflict", format!("opencode.json already contains mcp.servers.{key}; refusing to overwrite user configuration.")));
-                            }
-                        }
-                        Some(_) => return Err(InstallError::new("config_invalid", "The workspace opencode.json `mcp.servers` value is not an object.")),
-                        None => {}
-                    },
-                    Some(_) => return Err(InstallError::new("config_invalid", "The workspace opencode.json `mcp` value is not an object.")),
-                    None => {}
-                }
-            }
-            Ok(ConfigBinding { file: CONFIG_FILE.to_owned(), section: "mcp".to_owned(), key, target: Value::Object(object), created_outer: false, created_inner: false })
-        }
-        InstallKind::OpenCodePlugin => {
-            let target = Value::String(display_path(store_abs));
-            let key = target.as_str().unwrap_or("").to_owned();
-            let doc = load_config(root)?;
-            if let Some(item) = existing {
-                check_config_current(&doc, item)?;
-            } else if plugin_count(&doc, &key)? > 0 {
-                return Err(InstallError::new("config_conflict", "opencode.json already lists this plugin path; refusing to duplicate user configuration."));
-            }
-            Ok(ConfigBinding { file: CONFIG_FILE.to_owned(), section: "plugins".to_owned(), key, target, created_outer: false, created_inner: false })
-        }
-        InstallKind::Skill => Ok(ConfigBinding { file: String::new(), section: "skill".to_owned(), key: slug.to_owned(), target: Value::Null, created_outer: false, created_inner: false }),
-    }
-}
-
 pub struct InstallApproval<'a> {
     pub scope: &'a WorkspaceScope,
     pub listing: &'a ListingRef,
@@ -529,8 +472,9 @@ pub fn install(approval: InstallApproval<'_>) -> Result<InstalledItem, InstallEr
     let InstallApproval { scope, listing, expected_descriptor_sha256, fetched, artifact, facts, allow_replace, expected_from_version } = approval;
     let descriptor = &fetched.descriptor;
     let (root, workspace_binding, account_binding) = scope_bindings(scope)?;
-    if !listing.portable || listing.compatibility != listing.kind.compatibility() {
-        return Err(InstallError::new("unsupported_listing", "This catalog entry is not a supported portable entry and cannot be installed."));
+    let portable_ok = listing.portable || listing.kind == InstallKind::OpenCodePlugin;
+    if !portable_ok || listing.compatibility != listing.kind.compatibility() {
+        return Err(InstallError::new("unsupported_listing", "This catalog entry is not a supported entry type and cannot be installed."));
     }
     if !fetched.raw_sha256.eq_ignore_ascii_case(expected_descriptor_sha256) {
         return Err(InstallError::new("descriptor_changed", "The install descriptor changed after approval; review it again before installing."));
@@ -624,7 +568,7 @@ pub fn install(approval: InstallApproval<'_>) -> Result<InstalledItem, InstallEr
         cleanup_stage(&staging);
         return Err(InstallError::new("descriptor_rejected", "The skill archive does not contain SKILL.md at its root."));
     }
-    let binding = match prepare_config(&root, listing, descriptor, &slug, &store_abs, existing.as_ref()) {
+    let binding = match super::prepare::prepare_config(&root, listing, descriptor, &slug, &store_abs, existing.as_ref()) {
         Ok(binding) => binding,
         Err(error) => {
             cleanup_stage(&staging);

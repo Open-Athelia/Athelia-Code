@@ -121,7 +121,7 @@ fn metadata_details(p: &Pal, entry: &Entry) -> El {
     block
 }
 
-fn review_panel<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
+pub(super) fn review_panel<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let st = &s.settings_pages().extensions.marketplace;
     let Some(review) = &st.review else { return col() };
     let title = match review.action {
