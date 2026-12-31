@@ -548,9 +548,9 @@ pub fn view<S: TimelineHost>(s: &S, p: &Pal, session: &str, c: &Call, live: bool
 
 fn is_sensitive_key(segment: &str) -> bool {
     let key = segment.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
-    let key = key.trim_start_matches('-');
-    matches!(
-        key.to_ascii_lowercase().as_str(),
+    let key = key.trim_start_matches('-').to_ascii_lowercase();
+    if matches!(
+        key.as_str(),
         "authorization"
             | "proxy-authorization"
             | "cookie"
@@ -568,7 +568,32 @@ fn is_sensitive_key(segment: &str) -> bool {
             | "api-key"
             | "x-api-key"
             | "private_key"
-    )
+    ) {
+        return true;
+    }
+    // Common provider/environment names (e.g. GITHUB_TOKEN, STRIPE_SECRET_KEY,
+    // OPENAI_API_KEY, DB_PASSWORD, X-GOOG-API-KEY) are secret-bearing by suffix.
+    [
+        "_token",
+        "-token",
+        "_secret",
+        "-secret",
+        "_password",
+        "-password",
+        "_passwd",
+        "_api_key",
+        "_api-key",
+        "-api-key",
+        "_apikey",
+        "_private_key",
+        "_access_key",
+        "_access_key_id",
+        "_secret_access_key",
+        "_session_token",
+        "_client_secret",
+    ]
+    .iter()
+    .any(|suffix| key.ends_with(*suffix))
 }
 
 fn is_sensitive_prefix(token: &str) -> bool {
