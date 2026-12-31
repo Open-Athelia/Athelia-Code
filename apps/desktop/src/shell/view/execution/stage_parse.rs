@@ -284,8 +284,13 @@ pub(super) fn file_preview(
         return FilePreview::Empty;
     }
     // Never render a workspace document that contains a PEM private key block; report the honest
-    // unavailable preview state instead of risking partial key material.
-    if text.to_ascii_uppercase().contains("PRIVATE KEY") {
+    // unavailable preview state instead of risking partial key material. Scan bytes directly to
+    // avoid allocating an uppercase copy of a large file.
+    if text
+        .as_bytes()
+        .windows(11)
+        .any(|w| w.eq_ignore_ascii_case(b"PRIVATE KEY"))
+    {
         return FilePreview::Failed;
     }
     // Bound the scan: never allocate a Vec of every line in a large file. Find the first

@@ -53,8 +53,16 @@ pub(super) enum Effect {
 
 fn matches_binding(state: &Preview, session: &str, turn: &str, key: &str) -> Option<bool> {
     match state {
-        Preview::Pinned { session: s, turn: t, key: k } if s == session && t == turn && k == key => Some(true),
-        Preview::Dismissed { session: s, turn: t, key: k } if s == session && t == turn && k == key => Some(false),
+        Preview::Pinned { session: s, turn: t, key: k }
+            if s.as_str() == session && t.as_str() == turn && k.as_str() == key =>
+        {
+            Some(true)
+        }
+        Preview::Dismissed { session: s, turn: t, key: k }
+            if s.as_str() == session && t.as_str() == turn && k.as_str() == key =>
+        {
+            Some(false)
+        }
         _ => None,
     }
 }
