@@ -142,6 +142,7 @@ pub(super) fn build_steps(view: &TurnView) -> Vec<TimelineStep> {
 /// open immediately while awaiting approval, or once a real running edit has exceeded a short
 /// dwell, so a tool call that flips pending -> completed in a flash never opens and collapses.
 pub(super) fn auto_open(s: &App, view: &TurnView, step: &TimelineStep) -> bool {
+    const FLICKER_GUARD_MS: i64 = 180;
     if step.phase == StepPhase::Failed {
         return true;
     }
@@ -154,18 +155,15 @@ pub(super) fn auto_open(s: &App, view: &TurnView, step: &TimelineStep) -> bool {
     let Some(op) = view.ops.get(idx) else {
         return false;
     };
+    let dwell_ok = op
+        .start
+        .is_none_or(|start| s.now_ms_untracked().saturating_sub(start) >= FLICKER_GUARD_MS);
     match op_stage_kind(&op.tool) {
         Some(StageKind::Edit) if step.phase == StepPhase::Waiting => true,
-        Some(StageKind::Edit) => {
-            op.status == ToolStatus::Running
-                && op.start.is_some_and(|start| {
-                    let now = s.now_ms_untracked();
-                    now.saturating_sub(start) >= 180
-                })
-        }
-        Some(StageKind::Shell) => op.tool.payload.output_len(&op.status) > 0,
-        Some(StageKind::Read) => op.tool.payload.output_len(&op.status) > 0,
-        None => op.tool.payload.output_len(&op.status) > 0,
+        Some(StageKind::Edit) => op.status == ToolStatus::Running && dwell_ok,
+        Some(StageKind::Shell) => op.tool.payload.output_len(&op.status) > 0 && dwell_ok,
+        Some(StageKind::Read) => op.tool.payload.output_len(&op.status) > 0 && dwell_ok,
+        None => op.tool.payload.output_len(&op.status) > 0 && dwell_ok,
     }
 }
 

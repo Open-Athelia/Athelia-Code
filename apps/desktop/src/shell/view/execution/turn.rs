@@ -78,14 +78,15 @@ pub(super) fn op_stage_kind(tool: &ToolPart) -> Option<StageKind> {
     }
 }
 
+fn error_cancelled(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    err == "Command cancelled" || lower.contains("cancelled") || lower.contains("interrupted")
+}
+
 pub(super) fn shell_cancelled(summary: &opencode_kit::model::ToolSummary) -> bool {
-    if summary.interrupted || matches!(summary.meta_status(), Some("killed" | "cancelled")) {
-        return true;
-    }
-    summary.error().is_some_and(|err| {
-        let lower = err.to_ascii_lowercase();
-        err == "Command cancelled" || lower.contains("cancelled") || lower.contains("interrupted")
-    })
+    summary.interrupted
+        || matches!(summary.meta_status(), Some("killed" | "cancelled"))
+        || summary.error().is_some_and(error_cancelled)
 }
 
 /// Whether a shell call ended in failure (nonzero exit, timeout, error, but not cancellation).
@@ -475,7 +476,11 @@ pub(super) fn format_duration(ms: i64) -> String {
 }
 
 pub(super) fn op_cancelled(op: &Op) -> bool {
-    op_stage_kind(&op.tool) == Some(StageKind::Shell) && shell_cancelled(op.tool.payload.summary())
+    let summary = op.tool.payload.summary();
+    if op.status == ToolStatus::Error && summary.error().is_some_and(error_cancelled) {
+        return true;
+    }
+    op_stage_kind(&op.tool) == Some(StageKind::Shell) && shell_cancelled(summary)
 }
 
 fn shell_failure(tool: &ToolPart) -> bool {
