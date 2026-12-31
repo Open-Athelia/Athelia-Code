@@ -11,10 +11,9 @@ use rune_kit::{ButtonVariant, ControlSize};
 use crate::host::SettingsHost;
 use crate::pages::{BODY, NAME, NAME_REGULAR};
 
-use super::install::InstalledState;
 use super::model::Entry;
 use super::view::{notice_el, page_text};
-use super::{OperationState, ReviewAction, ReviewStatus};
+use super::{InstalledState, OperationState, ReviewAction, ReviewStatus};
 pub(super) fn summary_line(p: &Pal, label: &str, value: &str) -> El {
     row()
         .w_full()
@@ -124,7 +123,7 @@ fn metadata_details(p: &Pal, entry: &Entry) -> El {
 pub(super) fn review_panel<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let st = &s.settings_pages().extensions.marketplace;
     let Some(review) = &st.review else { return col() };
-    let title = match review.action {
+    let title = match &review.action {
         ReviewAction::Install => format!("Review {} — {}", review.name, review.listing_id),
         ReviewAction::Update { installed_version } => format!("Review update — {} (installed v{})", review.name, installed_version),
     };
@@ -243,7 +242,7 @@ pub(super) fn review_panel<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal
             let scope_ok = !s.marketplace_account_scope().trim().is_empty()
                 && (s.active_session_directory().or_else(|| s.server_directory().map(str::to_owned)).is_some_and(|d| !d.trim().is_empty()));
             let working = st.operation.is_working();
-            let approve_label = match review.action {
+            let approve_label = match &review.action {
                 ReviewAction::Install => format!("Approve & install v{}", descriptor.version),
                 ReviewAction::Update { .. } => format!("Approve & update to v{}", descriptor.version),
             };

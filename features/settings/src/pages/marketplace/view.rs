@@ -2,6 +2,7 @@
 //! install-descriptor review panel. Browse results are metadata only; installation happens only
 //! after explicit approval of a separately fetched, versioned and hash-pinned descriptor.
 
+use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::{Pal, kit};
 use opencode_ui::popup::PopupHost;
 use opencode_ui::widgets;
@@ -16,7 +17,7 @@ use crate::pages::{LINE, NAME, NAME_REGULAR};
 use super::install::InstalledItem;
 use super::manage;
 use super::model::{CATEGORY_OPTIONS, COMPATIBILITY_OPTIONS, ECOSYSTEM_OPTIONS, Entry, KIND_OPTIONS, LICENSE_OPTIONS, PAGE_SIZE, Sort};
-use super::{review::review_panel, BrowseState, InstalledState, State, Tab, UpdatesState};
+use super::{review::review_panel, BrowseState, InstalledState, OperationState, State, Tab, UpdatesState};
 
 const TAB_STYLE: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0).tracking(-0.04);
 

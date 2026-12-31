@@ -29,7 +29,7 @@ use crate::jobs::{SettingsJob, SettingsReply, SettingsRequest};
 
 use api::{CancelToken, FetchedDescriptor, SearchCache};
 use descriptor::HostFacts;
-use install::{InstalledItem, UpdateCheck, UpdateStatus, WorkspaceScope};
+use install::{InstalledItem, ListingRef, UpdateCheck, UpdateStatus, WorkspaceScope};
 use model::{Entry, InstallKind, Manifest, PAGE_SIZE, Query, SearchResponse, Sort};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,7 +117,7 @@ pub enum UpdatesState {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReviewAction {
     Install,
     Update { installed_version: String },
@@ -417,7 +417,7 @@ pub fn approve_install(s: &mut dyn SettingsHost, _tx: &mut Tx) {
         s.settings_pages_mut().extensions.marketplace.operation = OperationState::Failed { message: "Marketplace origin is not configured for this build.".to_owned() };
         return;
     }
-    let allow_replace = matches!(review.action, ReviewAction::Update { .. });
+    let allow_replace = matches!(&review.action, ReviewAction::Update { .. });
     let expected_from_version = match &review.action {
         ReviewAction::Update { installed_version } => Some(installed_version.clone()),
         ReviewAction::Install => None,
@@ -758,7 +758,8 @@ pub fn search(s: &mut dyn SettingsHost, offset: usize) {
 }
 
 pub fn reload_search(s: &mut dyn SettingsHost) {
-    start_search(s, s.settings_pages().extensions.marketplace.offset, true);
+    let offset = s.settings_pages().extensions.marketplace.offset;
+    start_search(s, offset, true);
 }
 
 pub fn check_updates(s: &mut dyn SettingsHost) {

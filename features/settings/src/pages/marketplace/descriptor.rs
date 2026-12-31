@@ -197,7 +197,7 @@ impl HostFacts<'static> {
         Self {
             os: current_os(),
             arch: current_arch(),
-            app_version: crate::host::config::build_version(),
+            app_version: crate::host::build_version(),
             allow_loopback_http,
         }
     }
