@@ -84,7 +84,7 @@ jobs:
           $hashes = @{
             'LICENSE' = 'b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021'
             'THIRD_PARTY_NOTICES.md' = 'c1206aeb59260cb33b282254d32f4827bea983189e39324d64967e3d08bb4f29'
-            'THIRD_PARTY_RUNTIME_LICENSES.md' = 'a2c5563e8ce6c7d24812129ef42c3ba7f3c0df6966349143ab515f9176d4009a'
+            'THIRD_PARTY_RUNTIME_LICENSES.md' = 'bd11be94907d0bc59e12664d950a790ab025c0d90529b0c36bb4da94bba0f776'
             'licenses/OpenCode-CLI-MIT.txt' = '625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b'
             'licenses/Bun-1.4.4-LICENSE.md' = '362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd'
             'licenses/Bun-1.4.4-docs-license.mdx' = '1fac2ad9eac5ba9e1e0ef0d2893108e7d7a17fae5afac60f4bb0bd403087f3ec'
