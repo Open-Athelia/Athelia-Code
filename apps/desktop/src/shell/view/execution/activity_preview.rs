@@ -21,8 +21,8 @@ use crate::{App, Route};
 use crate::palette::Pal;
 
 use super::{
-    Op, StageKind, TurnView, control_button, file_stage, op_stage_kind, open_follow, shell_stage,
-    stage_card, stage_chip, toggle_history, HISTORY_TITLE, META, OP_FONT,
+    Op, StageKind, TurnView, control_button, file_stage, op_cancelled, op_stage_kind, open_follow,
+    shell_stage, stage_card, stage_chip, toggle_history, HISTORY_TITLE, META, OP_FONT, STAGE_CODE,
 };
 use super::activity_share::{share_head_button, share_status};
 
