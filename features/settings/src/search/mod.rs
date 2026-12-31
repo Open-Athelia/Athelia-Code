@@ -332,6 +332,7 @@ fn build_index(s: &dyn SettingsHost, inputs: &cache::IndexInputs) -> Vec<Entry> 
         (ExtensionsTab::Mcps, "mcps", t!("settings.extensions.tab.mcps"), "model context protocol tools"),
         (ExtensionsTab::Plugins, "plugins", t!("settings.extensions.tab.plugins"), "extension gui built-in"),
         (ExtensionsTab::Skills, "skills", t!("settings.extensions.tab.skills"), ""),
+        (ExtensionsTab::Marketplace, "marketplace", "Marketplace", "marketplace discover installed updates catalog extensions mcp skills plugins install"),
     ] {
         let mut e = entry(format!("extensions:{id}"), &Page::Extensions, title, Page::Extensions.label(), None, keywords, "", false);
         e.subtab = Some(tab);
@@ -596,6 +597,9 @@ fn reveal_entry(s: &mut dyn SettingsHost, e: &Entry, tx: &mut Tx) {
     }
     if let Some(tab) = e.subtab {
         s.settings_pages_mut().tab = tab;
+        if tab == ExtensionsTab::Marketplace {
+            crate::pages::marketplace::ensure_loaded(s);
+        }
     }
     s.settings_pages_mut().find.revealed_target = e.target.clone();
     match &e.target {

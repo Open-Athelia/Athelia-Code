@@ -9,6 +9,7 @@ pub mod experimental;
 pub mod extensions;
 pub mod general;
 pub mod go_usage;
+pub mod marketplace;
 pub mod models;
 pub mod notifications;
 pub mod plugin_update;
@@ -112,6 +113,7 @@ impl State {
         self.project.rename.focused = false;
         self.nav_show_days.focused = false;
         self.secrets.blur();
+        self.extensions.marketplace.blur();
     }
 }
 

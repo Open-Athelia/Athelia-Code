@@ -296,6 +296,18 @@ impl SettingsHost for App {
         crate::mcp::view::trailing(self, p, dir, server)
     }
 
+    fn marketplace_origin(&self) -> String {
+        crate::account::configured_marketplace_origin().unwrap_or_default()
+    }
+
+    fn marketplace_account_scope(&self) -> String {
+        crate::account::marketplace_account_scope(self).unwrap_or_default()
+    }
+
+    fn marketplace_allow_loopback_http(&self) -> bool {
+        crate::account::marketplace_loopback_allowed()
+    }
+
     fn wake_settings_plugins(&mut self) {
         crate::plugin_host::dormant::wake_settings(self);
     }

@@ -3565,7 +3565,9 @@ dependencies = [
 name = "opencode-feature-settings"
 version = "0.0.1"
 dependencies = [
+ "flate2",
  "harness-log",
+ "net-trust",
  "opencode-i18n",
  "opencode-kernel",
  "opencode-kit",
@@ -3577,7 +3579,11 @@ dependencies = [
  "rune",
  "rune-kit-core",
  "rune-theme-opencode",
+ "serde",
  "serde_json",
+ "sha2",
+ "ureq",
+ "url",
 ]
 
 [[package]]

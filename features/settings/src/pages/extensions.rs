@@ -19,6 +19,7 @@ use rune_kit::{ButtonVariant, ControlSize};
 use rune_theme_opencode::icons as ic;
 
 use super::console_link::{ConsoleSources, console_signed_in, load_failed, mcp_row_parts, skill_name, skills_link};
+use super::marketplace;
 use super::plugin_update::{self, Effect as UpdateEffect, Event as UpdateEvent, State as UpdateState};
 use super::{BODY, ExtensionsTab, LINE, NAME, Page, catalog_with, header_with, page};
 use crate::host::SettingsHost;
@@ -37,6 +38,8 @@ pub struct State {
     pub updates: UpdateState,
     /// Servers whose `/api/plugin/{check,update}` answered 404/405/501; cleared on reconnect.
     pub unsupported_update_servers: HashSet<ServerKey>,
+    /// Marketplace tab: Discover / Installed / Updates and descriptor review flow.
+    pub marketplace: marketplace::State,
 }
 
 impl Default for State {
@@ -49,6 +52,7 @@ impl Default for State {
             sources: ConsoleSources::default(),
             updates: UpdateState::default(),
             unsupported_update_servers: HashSet::new(),
+            marketplace: marketplace::State::default(),
         }
     }
 }
@@ -76,6 +80,9 @@ pub fn load(s: &mut dyn SettingsHost) {
         server: key,
         active_dir,
     }));
+    if s.settings_pages().tab == ExtensionsTab::Marketplace {
+        marketplace::ensure_loaded(s);
+    }
 }
 
 /// Steps the plugin-update state machine and executes its returned side effects.
@@ -155,9 +162,15 @@ pub fn on_server_reconnected(s: &mut dyn SettingsHost, server: &ServerKey) {
     }
 }
 
-fn select_tab(s: &mut dyn SettingsHost, tab: ExtensionsTab, tx: &mut Tx) {
+pub(super) fn select_tab(s: &mut dyn SettingsHost, tab: ExtensionsTab, tx: &mut Tx) {
     tx.instant();
+    let was_marketplace = s.settings_pages().tab == ExtensionsTab::Marketplace;
     s.settings_pages_mut().tab = tab;
+    if tab == ExtensionsTab::Marketplace {
+        marketplace::ensure_loaded(s);
+    } else if was_marketplace {
+        marketplace::on_tab_left(s);
+    }
 }
 
 fn retry_sources(s: &mut dyn SettingsHost, _tx: &mut Tx) {
@@ -178,6 +191,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         ExtensionsTab::Mcps => (manage(p), mcps::<H>(s, p)),
         ExtensionsTab::Plugins => (plugins_header_actions::<H>(s, p), plugins_body::<H>(s, p)),
         ExtensionsTab::Skills => (skills_link::<H>(p, LINE), skills_body::<H>(s, p)),
+        ExtensionsTab::Marketplace => (marketplace::header_action::<H>(s, p), marketplace::view::<H>(s, p)),
     };
     let heading = row()
         .w_full()
@@ -198,11 +212,12 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
 
 /// Pill tabs (`tabs-v2` pill in `.settings-subtabs`).
 fn tabs<H: SettingsHost + 'static>(p: &Pal, on: ExtensionsTab) -> El {
-    let mut list = row().key("settings-extensions-tabs").role("tablist").focus_group().w_full().max_w(280.0).gap(6.0).pb(8.0);
+    let mut list = row().key("settings-extensions-tabs").role("tablist").focus_group().w_full().max_w(420.0).gap(6.0).pb(8.0);
     for (tab, id, label) in [
         (ExtensionsTab::Mcps, "mcps", t!("settings.extensions.tab.mcps")),
         (ExtensionsTab::Plugins, "plugins", t!("settings.extensions.tab.plugins")),
         (ExtensionsTab::Skills, "skills", t!("settings.extensions.tab.skills")),
+        (ExtensionsTab::Marketplace, "marketplace", "Marketplace"),
     ] {
         let picked = tab == on;
         let edge = if picked { p.border_muted } else { rune::Color::TRANSPARENT };

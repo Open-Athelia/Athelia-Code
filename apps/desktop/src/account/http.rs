@@ -96,12 +96,12 @@ fn loopback_host(host: &str) -> bool {
 /// Loopback HTTP origins are only for explicit isolated testing. Normal launches ignore stale
 /// loopback overrides and use the compiled live origin, so a harness port such as `127.0.0.1:1`
 /// can never reach the system browser (`ERR_UNSAFE_PORT`).
-fn isolated_testing_enabled() -> bool {
+pub(super) fn isolated_testing_enabled() -> bool {
     std::env::var_os(ISOLATED_TEST_ENV).is_some_and(|value| !value.is_empty())
         || std::env::var_os(HARNESS_EXTERNAL_ENV).is_some_and(|value| !value.is_empty())
 }
 
-fn loopback_http_origin(raw: &str) -> bool {
+pub(super) fn loopback_http_origin(raw: &str) -> bool {
     Url::parse(raw.trim()).is_ok_and(|parsed| parsed.scheme() == "http" && parsed.host_str().is_some_and(loopback_host))
 }
 

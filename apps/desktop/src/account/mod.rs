@@ -11,6 +11,7 @@
 pub(crate) mod five_hour;
 mod http;
 pub(crate) mod inference;
+mod marketplace;
 pub(crate) mod limit;
 mod model;
 mod offer_view;
@@ -21,6 +22,7 @@ mod tick;
 mod view;
 mod worker;
 
+pub(crate) use marketplace::{configured_marketplace_origin, marketplace_account_scope, marketplace_loopback_allowed};
 pub(crate) use preview::revoke_preview_device_on_quit;
 pub(crate) use view::{CARD_KEY, Summary, section, summary};
 

@@ -146,4 +146,5 @@ pub enum ExtensionsTab {
     Mcps,
     Plugins,
     Skills,
+    Marketplace,
 }

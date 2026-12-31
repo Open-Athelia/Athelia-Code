@@ -254,6 +254,18 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn mcp_row_trailing(&self, _p: &Pal, _dir: &str, _server: &McpServer) -> El {
         el()
     }
+    /// Website origin serving the read-only marketplace API; empty disables browsing/installing.
+    fn marketplace_origin(&self) -> String {
+        String::new()
+    }
+    /// Opaque account binding for workspace-scoped marketplace installs; empty while signed out.
+    fn marketplace_account_scope(&self) -> String {
+        String::new()
+    }
+    /// Whether loopback HTTP marketplace origins are allowed (explicit isolated verification only).
+    fn marketplace_allow_loopback_http(&self) -> bool {
+        false
+    }
 
     // ── Plugins ───────────────────────────────────────────────────────────────────────────────
 

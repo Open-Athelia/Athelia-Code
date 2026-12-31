@@ -10,9 +10,16 @@ use opencode_kit::wire_error::{WireError, WireKind};
 use opencode_search::query::percent_encode;
 use rune::Tx;
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
 
 use crate::host::SettingsHost;
 use crate::pages::extensions;
+use crate::pages::marketplace::{
+    self, OpKind,
+    api::{ApiError, CancelToken, FetchedDescriptor, SearchCache},
+    install::{InstallError, InstalledItem, ListingRef, UpdateCheck, WorkspaceScope},
+    model::{Manifest, Query, SearchResponse},
+};
 use crate::pages::plugin_update;
 use crate::pages::project::Field as ProjectField;
 use crate::pages::project_extensions::{Lsp, SkillPairs, configured_lsps_entries};
@@ -134,6 +141,16 @@ pub enum SettingsRequest {
         scope: EnvSecretScope,
         project_id: Option<String>,
     },
+    MarketplaceSearch { origin: String, request_id: u64, query: Query, force_refresh: bool, allow_loopback_http: bool, cache: Arc<Mutex<SearchCache>>, cancel: CancelToken },
+    MarketplaceLoadInstalled { request_id: u64, scope: WorkspaceScope },
+    MarketplaceFetchDescriptor { origin: String, request_id: u64, listing_id: String, version: Option<String>, allow_loopback_http: bool, cancel: CancelToken },
+    MarketplaceInstall {
+        origin: String, request_id: u64, scope: WorkspaceScope, listing: ListingRef, version: String, expected_descriptor_sha256: String, allow_replace: bool,
+        expected_from_version: Option<String>, allow_loopback_http: bool, cancel: CancelToken,
+    },
+    MarketplaceSetEnabled { request_id: u64, scope: WorkspaceScope, listing_id: String, enabled: bool },
+    MarketplaceUninstall { request_id: u64, scope: WorkspaceScope, listing_id: String },
+    MarketplaceCheckUpdates { origin: String, request_id: u64, scope: WorkspaceScope, allow_loopback_http: bool, cancel: CancelToken },
     InspectWorktree {
         attempt: u64,
         directory: String,
@@ -277,6 +294,11 @@ pub enum SettingsReply {
         target: Target,
         result: Result<(), Skip>,
     },
+    MarketplaceSearchLoaded { request_id: u64, query: Query, cache_hit: bool, loaded: Result<SearchResponse, ApiError>, manifest: Option<Manifest> },
+    MarketplaceInstalledLoaded { request_id: u64, result: Result<Vec<InstalledItem>, InstallError> },
+    MarketplaceDescriptorLoaded { request_id: u64, listing_id: String, result: Result<FetchedDescriptor, ApiError> },
+    MarketplaceOperationFinished { request_id: u64, action: OpKind, listing_id: String, result: Result<Option<InstalledItem>, InstallError> },
+    MarketplaceUpdatesChecked { request_id: u64, result: Result<Vec<UpdateCheck>, InstallError> },
 }
 
 fn format_wire_error(err: &WireError) -> String {
@@ -476,6 +498,41 @@ pub fn execute_request(srv: &Server, request: SettingsRequest) -> SettingsReply 
             let result = srv.remove_secret(&name, scope, project_id.as_deref()).map_err(|e| format_wire_error(&e));
             SettingsReply::SecretRemoved { server, key, name, result }
         }
+        SettingsRequest::MarketplaceSearch { origin, request_id, query, force_refresh, allow_loopback_http, cache, cancel } => {
+            marketplace::job_search(&origin, request_id, query, force_refresh, allow_loopback_http, &cache, &cancel)
+        }
+        SettingsRequest::MarketplaceLoadInstalled { request_id, scope } => marketplace::job_load_installed(request_id, &scope),
+        SettingsRequest::MarketplaceFetchDescriptor { origin, request_id, listing_id, version, allow_loopback_http, cancel } => {
+            marketplace::job_descriptor(&origin, request_id, &listing_id, version.as_deref(), allow_loopback_http, &cancel)
+        }
+        SettingsRequest::MarketplaceInstall {
+            origin,
+            request_id,
+            scope,
+            listing,
+            version,
+            expected_descriptor_sha256,
+            allow_replace,
+            expected_from_version,
+            allow_loopback_http,
+            cancel,
+        } => marketplace::job_install(
+            &origin,
+            request_id,
+            &scope,
+            &listing,
+            &version,
+            &expected_descriptor_sha256,
+            allow_replace,
+            expected_from_version.as_deref(),
+            allow_loopback_http,
+            &cancel,
+        ),
+        SettingsRequest::MarketplaceSetEnabled { request_id, scope, listing_id, enabled } => marketplace::job_set_enabled(request_id, &scope, &listing_id, enabled),
+        SettingsRequest::MarketplaceUninstall { request_id, scope, listing_id } => marketplace::job_uninstall(request_id, &scope, &listing_id),
+        SettingsRequest::MarketplaceCheckUpdates { origin, request_id, scope, allow_loopback_http, cancel } => {
+            marketplace::job_check_updates(&origin, request_id, &scope, allow_loopback_http, &cancel)
+        }
         SettingsRequest::InspectWorktree { attempt, directory, project_worktree, active, linked } => {
             let inspection = worktrees::inspect_on_server(srv, &directory, &project_worktree, active.as_deref(), linked);
             SettingsReply::WorktreeInspected { attempt, inspection }
@@ -519,6 +576,11 @@ fn apply_plugins_list(host: &mut dyn SettingsHost, plugins: Result<Vec<PluginInf
 /// Applies a completed [`SettingsReply`] back onto `host` on the UI thread.
 pub fn apply_reply(host: &mut dyn SettingsHost, reply: SettingsReply, tx: &mut Tx) {
     match reply {
+        reply @ (SettingsReply::MarketplaceSearchLoaded { .. }
+        | SettingsReply::MarketplaceInstalledLoaded { .. }
+        | SettingsReply::MarketplaceDescriptorLoaded { .. }
+        | SettingsReply::MarketplaceOperationFinished { .. }
+        | SettingsReply::MarketplaceUpdatesChecked { .. }) => marketplace::apply_reply(host, reply, tx),
         SettingsReply::ExtensionsLoaded { server, plugins, skills, sources } => {
             if !check_extensions_server(host, &server, tx) {
                 return;
