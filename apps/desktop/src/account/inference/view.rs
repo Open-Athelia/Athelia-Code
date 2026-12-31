@@ -335,7 +335,7 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
         .role("region")
         .label("Welcome to Athelia Code".to_owned())
         .w_full()
-        .max_w(560.0)
+        .max_w(560.0) // dialog-size: ok (in-page welcome card, not a dialog; connect dialog uses DialogSize::Large)
         .items_center()
         .padding(32.0)
         .gap(0.0)
@@ -348,7 +348,7 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
                 .mt(18.0),
         );
     if let Some(detail) = detail {
-        let mut detail_el = text(detail).font(design::BODY).color(design::secondary(p)).align(rune::Align::Center).wrap().w_full().max_w(430.0).mt(10.0);
+        let mut detail_el = text(detail).font(design::BODY).color(design::secondary(p)).align(rune::Align::Center).wrap().w_full().max_w(430.0).mt(10.0); // dialog-size: ok (welcome card copy measure, not a dialog)
         if wait {
             detail_el = detail_el.key("athelia-welcome-waiting");
         }
