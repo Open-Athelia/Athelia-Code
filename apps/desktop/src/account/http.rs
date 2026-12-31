@@ -31,6 +31,8 @@ const DEVICE_SCOPE: &str = "athelia.device.read";
 const ACCOUNT_URL_ENV: &str = "ATHELIA_ACCOUNT_URL";
 const ACCOUNT_WEB_ORIGIN_ENV: &str = "ATHELIA_ACCOUNT_WEB_ORIGIN";
 const CLIENT_NAME_ENV: &str = "ATHELIA_ACCOUNT_CLIENT_NAME";
+const ISOLATED_TEST_ENV: &str = "ATHELIA_ISOLATED_TEST";
+const HARNESS_EXTERNAL_ENV: &str = "HARNESS_OPEN_EXTERNAL_LOG";
 /// Live public website/console/API/gateway origin (same-origin). Isolated tests and local
 /// development override the API origin with `ATHELIA_ACCOUNT_URL`; the PKCE callback is always
 /// an ephemeral `127.0.0.1` loopback listener.
@@ -91,8 +93,20 @@ fn loopback_host(host: &str) -> bool {
         || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Strict canonical `scheme://host[:port]` origin. Only HTTPS (or loopback HTTP for local
-/// development) with no userinfo, path, query or fragment is accepted.
+/// Loopback HTTP origins are only for explicit isolated testing. Normal launches ignore stale
+/// loopback overrides and use the compiled live origin, so a harness port such as `127.0.0.1:1`
+/// can never reach the system browser (`ERR_UNSAFE_PORT`).
+fn isolated_testing_enabled() -> bool {
+    std::env::var_os(ISOLATED_TEST_ENV).is_some_and(|value| !value.is_empty())
+        || std::env::var_os(HARNESS_EXTERNAL_ENV).is_some_and(|value| !value.is_empty())
+}
+
+fn loopback_http_origin(raw: &str) -> bool {
+    Url::parse(raw.trim()).is_ok_and(|parsed| parsed.scheme() == "http" && parsed.host_str().is_some_and(loopback_host))
+}
+
+/// Strict canonical `scheme://host[:port]` origin. Only HTTPS (or non-privileged loopback HTTP
+/// for explicit local development) with no userinfo, path, query or fragment is accepted.
 pub(super) fn canonical_origin(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.len() > 256 || raw.bytes().any(|b| b <= 0x20 || b == 0x7f) {
@@ -113,19 +127,33 @@ pub(super) fn canonical_origin(raw: &str) -> Option<String> {
     }
     match parsed.scheme() {
         "https" => {}
-        "http" if loopback_host(host) => {}
+        "http" if loopback_host(host) => {
+            // Never allow privileged/unsafe ports (including port 1) into a browser URL.
+            let port = parsed.port_or_known_default()?;
+            if !(1024..=65535).contains(&port) {
+                return None;
+            }
+        }
         _ => return None,
     }
     Some(parsed.origin().ascii_serialization())
 }
 
-/// The account API origin: an explicit runtime `ATHELIA_ACCOUNT_URL` always wins (and fails
-/// closed when invalid); otherwise an explicitly configured compile-time
-/// `ATHELIA_DEFAULT_ACCOUNT_URL` overrides the live default `https://openathelia.com`. Invalid
-/// values still return `None` so sign-in stays disabled rather than trusting a bad origin.
+/// The account API origin: an explicit runtime `ATHELIA_ACCOUNT_URL` wins (and fails closed when
+/// invalid), except that stale loopback HTTP overrides are ignored outside explicit isolated
+/// testing. Otherwise the validated compile-time `ATHELIA_DEFAULT_ACCOUNT_URL` overrides the live
+/// default `https://openathelia.com`. Invalid values still return `None` so sign-in stays disabled
+/// rather than trusting a bad origin.
 pub(super) fn configured_endpoint() -> Option<Endpoint> {
     let raw = match std::env::var_os(ACCOUNT_URL_ENV) {
-        Some(value) => value.to_str()?.to_owned(),
+        Some(value) => {
+            let raw = value.to_str()?.trim().to_owned();
+            if loopback_http_origin(&raw) && !isolated_testing_enabled() {
+                DEFAULT_ACCOUNT_URL.to_owned()
+            } else {
+                raw
+            }
+        }
         None => option_env!("ATHELIA_DEFAULT_ACCOUNT_URL").unwrap_or(DEFAULT_ACCOUNT_URL).to_owned(),
     };
     canonical_origin(&raw).map(|origin| Endpoint { origin })
@@ -138,8 +166,9 @@ pub(super) fn memory_credentials_enabled() -> bool {
 }
 
 /// Trusted web origin for this API origin: an explicit valid `ATHELIA_ACCOUNT_WEB_ORIGIN`, or the
-/// API origin itself when that variable is unset/empty. An invalid explicit value disables browser
-/// pages rather than silently falling back.
+/// API origin itself when that variable is unset/empty. Stale loopback overrides are ignored
+/// outside explicit isolated testing; an invalid explicit value disables browser pages rather
+/// than silently falling back.
 pub(super) fn configured_web_origin_for(endpoint: &Endpoint) -> Option<String> {
     if canonical_origin(&endpoint.origin).as_deref() != Some(endpoint.origin.as_str()) {
         return None;
@@ -148,7 +177,7 @@ pub(super) fn configured_web_origin_for(endpoint: &Endpoint) -> Option<String> {
         return Some(endpoint.origin.clone());
     };
     let raw = raw.to_str()?.trim();
-    if raw.is_empty() {
+    if raw.is_empty() || (loopback_http_origin(raw) && !isolated_testing_enabled()) {
         Some(endpoint.origin.clone())
     } else {
         canonical_origin(raw)

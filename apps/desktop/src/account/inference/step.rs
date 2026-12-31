@@ -107,12 +107,15 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
             State::Restoring { identity }
         }
         (State::Restoring { identity }, Event::RestoreResult { id, result }) if id == inf.generation => match result {
-            RestoreOutcome::Connected { identity, key } => State::Connected {
-                identity,
-                key,
-                notice: None,
-                next_check_ms: now_ms.saturating_add(CHECK_INTERVAL_MS),
-            },
+            RestoreOutcome::Connected { identity, key } => {
+                inf.dialog = Dialog::Closed;
+                State::Connected {
+                    identity,
+                    key,
+                    notice: None,
+                    next_check_ms: now_ms.saturating_add(CHECK_INTERVAL_MS),
+                }
+            }
             RestoreOutcome::Disconnected { notice, reload_pending } => {
                 let reload = if reload_pending {
                     ReloadState::Pending { next_check_ms: now_ms.saturating_add(RELOAD_RETRY_MS) }
@@ -196,6 +199,7 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
                     Ok(ready) => match ready.apply {
                         ApplyOutcome::Applied => {
                             msg(&mut fx, Effect::AcceptCleanup(ready.inference.cleanup));
+                            inf.dialog = Dialog::Closed;
                             State::Connected {
                                 identity: ready.inference.identity,
                                 key: ready.inference.key,
@@ -229,6 +233,7 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
         (State::Applying { pending, .. }, Event::ApplyResult { id, result }) if id == inf.generation => match result {
             Ok(ApplyOutcome::Applied) => {
                 msg(&mut fx, Effect::AcceptCleanup(pending.cleanup));
+                inf.dialog = Dialog::Closed;
                 State::Connected {
                     identity: pending.identity,
                     key: pending.key,
@@ -289,12 +294,15 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
             State::Connected { identity, key, notice, next_check_ms }
         }
         (State::Blocked { identity, key, kind, next_check_ms }, Event::ReconcileResult { id, result }) if id == inf.generation => match result {
-            ReconcileOutcome::StillConnected => State::Connected {
-                identity,
-                key,
-                notice: None,
-                next_check_ms: now_ms.saturating_add(CHECK_INTERVAL_MS),
-            },
+            ReconcileOutcome::StillConnected => {
+                inf.dialog = Dialog::Closed;
+                State::Connected {
+                    identity,
+                    key,
+                    notice: None,
+                    next_check_ms: now_ms.saturating_add(CHECK_INTERVAL_MS),
+                }
+            }
             ReconcileOutcome::Revoked { .. } => reload_pending(Some(notice_notice("revoked")), now_ms),
             ReconcileOutcome::AccountInvalid => {
                 msg(&mut fx, Effect::TriggerAccountRefresh);

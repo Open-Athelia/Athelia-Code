@@ -589,7 +589,7 @@ pub(crate) fn is_provider_row_allowed(s: &App, id: &str) -> bool {
 /// Human-readable plain required-connection state for the composer banner/welcome surfaces.
 pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
     let Some(inf) = s.kernel.slots.try_untracked(&INFERENCE_SLOT) else {
-        return ("Sign in to Athelia".to_owned(), "Checking the Athelia connection.".to_owned(), false);
+        return ("Sign in with Athelia".to_owned(), "Checking the Athelia connection.".to_owned(), false);
     };
     match &inf.state {
         State::Checking | State::Restoring { .. } => (
@@ -601,8 +601,8 @@ pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
             let configured = crate::account::http::configured_endpoint().is_some() && crate::account::http::configured_web_origin().is_some();
             if configured {
                 (
-                    "Sign in with browser to send messages".to_owned(),
-                    notice.clone().unwrap_or_else(|| "Sign in with your browser and approve Athelia inference. Your draft is kept exactly as typed.".to_owned()),
+                    "Sign in with Athelia to send messages".to_owned(),
+                    notice.clone().unwrap_or_else(|| "Sign in with Athelia in your browser. Your draft is kept exactly as typed.".to_owned()),
                     true,
                 )
             } else {
@@ -614,8 +614,8 @@ pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
             }
         }
         State::StartingBrowser { .. } | State::WaitingBrowser { .. } => (
-            "Finish signing in in your browser".to_owned(),
-            "Finish sign-in and the Athelia consent page in your browser; this window will continue automatically.".to_owned(),
+            "Waiting for your browser".to_owned(),
+            "Approve Athelia in your browser; this window continues automatically and your draft is preserved.".to_owned(),
             false,
         ),
         State::Exchanging { .. } => (
@@ -640,7 +640,7 @@ pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
             notice.clone().unwrap_or_else(|| format!("Connected with a device-bound key ({}) using your plan limits and usage.", key.prefix)),
             false,
         ),
-        State::Blocked { kind, .. } => ("Athelia connection unavailable".to_owned(), kind.message().to_owned(), true),
+        State::Blocked { kind, .. } => ("Connection needs attention".to_owned(), kind.message().to_owned(), true),
         State::Disconnecting { .. } => ("Disconnecting Athelia".to_owned(), "Revoking the inference connection on the server.".to_owned(), false),
     }
 }

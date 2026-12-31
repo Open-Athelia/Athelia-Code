@@ -597,7 +597,7 @@ pub(crate) fn section(s: &App, p: &Pal) -> El {
             .key("athelia-account-waiting")
             .w_full()
             .gap(10.0)
-            .child(text("Finish signing in in your browser").font(BODY).color(p.text).wrap())
+            .child(text("Waiting for your browser").font(BODY).color(p.text).wrap())
             .child(
                 text("Finish sign-in and consent in your browser. This window continues automatically; no code needs to be typed or copied.")
                     .font(SMALL)

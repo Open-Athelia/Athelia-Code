@@ -104,6 +104,34 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
     let content_w = (width - 48.0).clamp(280.0, athelia_home::CONTENT_W);
     let show_status = content_w > 620.0;
     let show_hints = content_w > 640.0;
+    if let Some(welcome) = crate::account::inference::welcome(s, p) {
+        let body = col()
+            .key("athelia-welcome-page")
+            .w_full()
+            .items_center()
+            .px(24.0)
+            .pt(104.0)
+            .pb(96.0)
+            .child(welcome);
+        let viewport = col().w_full().grow(1.0).shrink().min_h(0.0);
+        let page = session_view::scroller::scroller("athelia-home-scroll").build::<App>(p, viewport, body);
+        return col()
+            .key("draft")
+            .transition(rune::Transition::none())
+            .grow(1.0)
+            .w_full()
+            .min_h(0.0)
+            .child(
+                row()
+                    .key("header")
+                    .h(40.0)
+                    .pl(12.0)
+                    .center_y()
+                    .window_drag()
+                    .child(collapsed_slot(s)),
+            )
+            .child(page);
+    }
     let after = crate::plugin_host::draft_composer_after_slots(s, p);
     let composer_block = rune::region_with(
         "draft-composer",
@@ -143,9 +171,6 @@ pub(crate) fn draft_page(s: &App, p: &Pal, panel_sz: (f32, f32)) -> El {
         .w_full()
         .max_w(athelia_home::CONTENT_W)
         .items_center();
-    if let Some(welcome) = crate::account::inference::welcome(s, p) {
-        inner = inner.child(welcome.mb(16.0));
-    }
     inner = inner
         .child(athelia_home::hero(width, p))
         .child(composer_block.mt(16.0))
