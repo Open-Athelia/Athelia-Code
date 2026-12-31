@@ -14,6 +14,7 @@
 #![deny(unsafe_code)]
 
 mod cli;
+mod host_context_plugin;
 pub(crate) mod ief_plugin;
 mod ief_snapshot;
 mod probe;

@@ -593,7 +593,7 @@ fn install_optional(state: OptionalState) -> OptionalState {
     }
 }
 
-fn merge_plugin(env: &mut BTreeMap<String, String>, dir: &Path) -> bool {
+pub(super) fn merge_plugin(env: &mut BTreeMap<String, String>, dir: &Path) -> bool {
     let target = dir.to_string_lossy().into_owned();
     let raw = env
         .get(CONFIG_CONTENT)
@@ -677,6 +677,10 @@ pub(crate) fn apply(env: &mut BTreeMap<String, String>) -> Option<PathBuf> {
         }
         MemoryState::Disabled | MemoryState::Eligible(_) | MemoryState::Unavailable => {}
     }
+    // App-owned host-context plugin is appended last (after the IEF host plugin registers its
+    // context observer) so it adds one neutral host/model system part without changing IEF
+    // observations, upstream prompt text, tools, user config, or standalone OpenCode.
+    let _ = super::host_context_plugin::apply(env);
     Some(dir)
 }
 
