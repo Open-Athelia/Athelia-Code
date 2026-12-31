@@ -59,6 +59,9 @@ param(
     [switch] $StageOnly
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'package-archive.ps1')
+$archiveTimeoutSeconds = Get-PackageArchiveTimeoutSeconds
 
 $version = $env:OPENCODE_RUNE_VERSION
 $channel = $env:OPENCODE_RUNE_BUILD_CHANNEL
@@ -242,8 +245,10 @@ if ($Payload) {
     }
     if ($env:OPENCODE_RUNE_BUNDLE_CLI -ne '0') {
         $js = if (Get-Command bun -ErrorAction SilentlyContinue) { 'bun' } elseif (Get-Command node -ErrorAction SilentlyContinue) { 'node' } else { throw 'Need bun or node on PATH to fetch bundled opencode-cli.' }
+        Write-PackageProgress "staging bundled opencode-cli (channel=$channel)"
         & $js (Join-Path $root 'scripts/fetch-cli.mjs') --target "windows-$Arch" --dest $stage --channel $channel
         if ($LASTEXITCODE -ne 0) { throw 'fetching bundled opencode-cli failed' }
+        Write-PackageProgress 'bundled opencode-cli staged'
     }
     $toastIcon = if ($channel -eq 'stable') { 'apps/desktop/assets/icon-prod/art-512.png' } else { 'apps/desktop/assets/icon/art-512.png' }
     Copy-Item (Join-Path $root $toastIcon) (Join-Path $stage 'notification-icon.png')
@@ -298,15 +303,18 @@ if ($Payload) {
         return
     }
 
+    $stageFiles = @(Get-ChildItem -LiteralPath $stage -Recurse -File)
+    $stageBytes = ($stageFiles | Measure-Object -Property Length -Sum).Sum
+    Write-PackageProgress "staging complete: $($stageFiles.Count) files, $stageBytes bytes; archive timeout ${archiveTimeoutSeconds}s"
+
     $zip = Join-Path $Out "$stem.zip"
     Remove-Item -Force $zip -ErrorAction SilentlyContinue
-    Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+    New-PackageZip -Stage $stage -ZipPath $zip -TimeoutSeconds $archiveTimeoutSeconds
     $tarZst = Join-Path $Out "$stem.tar.zst"
     Remove-Item -Force $tarZst -ErrorAction SilentlyContinue
-    $entries = @(Get-ChildItem -LiteralPath $stage | Sort-Object Name | ForEach-Object Name)
-    & "$env:SystemRoot\System32\tar.exe" --format paxr --zstd --options 'zstd:compression-level=19,zstd:threads=0' -cf $tarZst -C $stage -- @entries
-    if ($LASTEXITCODE -ne 0) { throw "creating $tarZst failed" }
+    New-PackageTarZst -Stage $stage -TarZstPath $tarZst -TimeoutSeconds $archiveTimeoutSeconds
     $embed = $tarZst
+    Write-PackageProgress 'removing staging directory after archive creation'
     Remove-Item -Recurse -Force $stage
     # The PDB keeps the name its image looks for beside itself: the library's, which holds the app.
     if ($Profile -eq 'release' -and $symbols) { Copy-Item (Join-Path $appBin $(if ($thin) { 'opencode_desktop_app.pdb' } else { 'opencode_desktop.pdb' })) $Out }
@@ -314,7 +322,9 @@ if ($Payload) {
 
 $env:OPENCODE_RUNE_SETUP_PAYLOAD = $embed
 try {
+    Write-PackageProgress "building setup executable (payload=$([System.IO.Path]::GetFileName($embed)))"
     Invoke-Cargo (@('build', '-p', 'opencode-rune-setup') + $flags)
+    Write-PackageProgress 'setup executable built'
 } finally {
     Remove-Item Env:OPENCODE_RUNE_SETUP_PAYLOAD
 }
@@ -325,3 +335,4 @@ foreach ($file in @(if (-not $Payload) { $zip, $tarZst }) + $setup) {
     $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLowerInvariant()
     '{0}  {1}  {2:N0} bytes' -f $hash, (Split-Path -Leaf $file), (Get-Item $file).Length
 }
+Write-PackageProgress 'packaging complete'

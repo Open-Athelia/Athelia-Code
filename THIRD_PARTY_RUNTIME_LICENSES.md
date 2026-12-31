@@ -8,12 +8,19 @@ This reviewed bundle collects the full license texts found in the crate packages
 
 - Normal target graph packages: **460** = **436** runtime-target packages + **24** proc-macro host build-time packages (not linked runtime code).
 - Cargo.lock has **746** packages; **286** lockfile-only packages are excluded from this Windows x64 graph and are not claimed by this bundle.
-- Packages with license text reproduced below: **458/460**; **253 unique license texts** (deduplicated by SHA-256).
-- **Two target-graph packages are intentionally omitted from this reviewed bundle** because their published crate archives and upstream repositories contain no license file text: `fxhash@0.2.1` (`Apache-2.0/MIT` declared) and `mac@0.1.1` (`MIT/Apache-2.0` declared). No license text is invented or inferred here; those two remain unresolved review items outside packaging inputs.
+- Packages with license text reproduced below: **460/460**; **253 unique license texts** (deduplicated by SHA-256).
+- **Two packages (`fxhash@0.2.1`, `mac@0.1.1`) publish no standalone license file** in their crate archives or upstream repositories. Their declared dual-license grants and attribution are resolved below from authoritative published metadata/source evidence using the verbatim standard MIT and Apache-2.0 texts already reproduced in this bundle; see “Evidence for packages without standalone license files”.
 - `ring` additionally includes its nested `src/polyfill/once_cell/LICENSE-*` files; `zstd-sys` additionally includes `zstd/LICENSE` and `zstd/COPYING` from its crate package; `libsqlite3-sys` includes its MIT `LICENSE`, with the bundled SQLite public-domain dedication reproduced in the native notices below.
 - Font files, icon sets, spell dictionaries, `rune-kit` math assets, `libghostty-vt`, and other non-Cargo native/asset notices are in `THIRD_PARTY_NOTICES.md`; the pinned `libghostty-vt` and SQLite notices are also reproduced at the end of this bundle.
 
-## Package index (458 covered packages)
+## Evidence for packages without standalone license files
+
+These two target-graph crates declare dual MIT/Apache-2.0 terms in their published manifests/source but ship no standalone `LICENSE`, `COPYRIGHT`, or `NOTICE` file. The package index associates each with existing verbatim standard MIT and Apache-2.0 texts (verified by SHA-256) and records the exact published evidence. No custom license wording or copyright holder was invented; this is notice completion from authoritative published sources, not legal advice or a legal clearance opinion.
+
+- **`fxhash@0.2.1` — declared `Apache-2.0/MIT`:** published crate `Cargo.toml` (`83bb4c3e7fbfb7380c175923ba7dfe150e4e09bd4ebfb45e65e5f8a494d36ab9`) declares `license = "Apache-2.0/MIT"`, `authors = ["cbreeden <github@u.breeden.cc>"]`, and repository `https://github.com/cbreeden/fxhash`. `lib.rs` (`885b72a1c977dc1c3ff4e0652719e62b6d8c3e713403e571afd581283f72df7b`) opens with the verbatim header `Copyright 2015 The Rust Project Developers. See the COPYRIGHT file ... Licensed under the Apache License, Version 2.0 ... or the MIT license ..., at your option.` The referenced Rust distribution files are preserved verbatim at Rust tag `1.0.0-alpha.2` (commit `522d09dfecbeca1595f25ac58c6d0178bbd21d7d`): `COPYRIGHT` (16,809 bytes, SHA-256 `2168a8f103881e7fb33b99925de037c164ad788e3e823145464d6fc1e0b7baa4`), `LICENSE-MIT` (1,071 bytes, SHA-256 `7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0`, identical to Text 115, with `Copyright (c) 2015 The Rust Project Developers`), and `LICENSE-APACHE` (10,847 bytes, SHA-256 `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2`, identical to Text 159). `Cargo.lock` checksum: `c31b6d751ae2c7f11320402d34e41349dd1016f8d5d45e48c4312bc8625af50c`.
+- **`mac@0.1.1` — declared `MIT/Apache-2.0`:** published crate `Cargo.toml` (`6d465c5e5a4b3e197049e9fb7393b2f996c1c654e6ded700afce046fac2f7969`) declares `license = "MIT/Apache-2.0"` and `authors = ["Jonathan Reem <jonathan.reem@gmail.com>"]`; `README.md` (`8edb7a912d295acf1e1cfeafdd19a6813a63b301c7bbfda3c67f65509bd8d8cc`) states `Jonathan Reem is the primary author and maintainer of mac.` and `MIT/Apache-2.0, like rust itself`. Upstream commit `6b35d271ca8783a513aaa9bb47c2a926a68107d2` (“Relicense under dual MIT/Apache-2.0”) explicitly changed the manifest to `MIT/Apache-2.0` and the README license line to the quoted text. The MIT text (1,057 bytes, SHA-256 `f7715d38a3fa1b4ac97c5729740752505a39cb92ee83ab5b102aeb5eaa7cdea4`, Text 241, `Copyright (c) 2015 Jonathan Reem`, matching the package's 2015 first publication and author metadata) and Apache-2.0 text (Text 159) are reproduced below and indexed for `mac`. `Cargo.lock` checksum: `c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4`.
+
+## Package index (460 covered packages)
 
 | Package | Version | Scope | License expression | License text SHA-256 |
 | --- | --- | --- | --- | --- |
@@ -99,6 +106,7 @@ This reviewed bundle collects the full license texts found in the crate packages
 | `form_urlencoded` | `1.2.2` | runtime target | `MIT OR Apache-2.0` | `20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e`, `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2` |
 | `fs2` | `0.4.3` | runtime target | `MIT/Apache-2.0` | `7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0`, `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2` |
 | `futf` | `0.1.5` | runtime target | `MIT / Apache-2.0` | `60a7062291b01ba068f300612cdbdc20382ac1d4934f07bcdd7167c15299f309`, `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2` |
+| `fxhash` | `0.2.1` | runtime target | `Apache-2.0/MIT` | `7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0`, `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2` |
 | `generic-array` | `0.14.7` | runtime target | `MIT` | `c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583` |
 | `getrandom` | `0.2.17` | runtime target | `MIT OR Apache-2.0` | `42fa16951ce7f24b5a467a40e5b449a1d41e662f97ca779864f053f39e097737`, `aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf` |
 | `getrandom` | `0.3.4` | runtime target | `MIT OR Apache-2.0` | `29e9fe5074bd27e0e5d5d110394fbbcd841baee2651a3c4b4560a632702cede4`, `aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf` |
@@ -159,6 +167,7 @@ This reviewed bundle collects the full license texts found in the crate packages
 | `litrs` | `1.0.1` | runtime target | `MIT OR Apache-2.0` | `62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a`, `7dc1552e88f49132cb358b1b962fc5e79fa42d70bcbb88c526d33e45b8e98036` |
 | `lock_api` | `0.4.14` | runtime target | `MIT OR Apache-2.0` | `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2`, `c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5` |
 | `log` | `0.4.34` | runtime target | `MIT OR Apache-2.0` | `6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb`, `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2` |
+| `mac` | `0.1.1` | runtime target | `MIT/Apache-2.0` | `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2`, `f7715d38a3fa1b4ac97c5729740752505a39cb92ee83ab5b102aeb5eaa7cdea4` |
 | `markup5ever` | `0.35.0` | runtime target | `MIT OR Apache-2.0` | `86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3`, `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2` |
 | `match_token` | `0.35.0` | proc-macro host (build-time only) | `MIT OR Apache-2.0` | `86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3`, `a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2`, `c6b91503fc0a9852e688b56eef715dba9a1ab4b074e86875af2471ce0163b2e5` |
 | `memchr` | `2.8.3` | runtime target | `Unlicense OR MIT` | `01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f`, `0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f`, `7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c` |
@@ -8182,7 +8191,7 @@ DEALINGS IN THE SOFTWARE.
 
 Found as: `crate-local:LICENSE-MIT`
 
-Used by 6 graph package(s): `fs2@0.4.3`, `heck@0.5.0`, `leb128@0.2.7`, `unicode-normalization@0.1.26`, `unicode-segmentation@1.13.3`, `unicode-width@0.2.2`.
+Used by 7 graph package(s): `fs2@0.4.3`, `fxhash@0.2.1`, `heck@0.5.0`, `leb128@0.2.7`, `unicode-normalization@0.1.26`, `unicode-segmentation@1.13.3`, `unicode-width@0.2.2`.
 
 ```text
 Copyright (c) 2015 The Rust Project Developers
@@ -11306,7 +11315,7 @@ SOFTWARE.
 
 Found as: `crate-local:LICENSE-APACHE`, `crate-local:src/polyfill/once_cell/LICENSE-APACHE`, `upstream-fetched:https://raw.githubusercontent.com/bytecodealliance/wasm-tools/35f8671bce74190ef0b00ce36c399b053b490374/LICENSE-APACHE`, `upstream-fetched:https://raw.githubusercontent.com/servo/html5ever/6db7bbf1c4dfaecd28731950d427e40c8b911bef/LICENSE-APACHE`
 
-Used by 76 graph package(s): `arrayvec@0.7.8`, `assert_matches@1.5.0`, `base64@0.22.1`, `base64@0.23.1`, `bitflags@2.13.2`, `cfg-if@1.0.5`, `concurrent-queue@2.5.0`, `crossbeam-utils@0.8.23`, `data-url@0.3.2`, `displaydoc@0.2.7`, `either@1.19.0`, `equivalent@1.0.3`, `errno@0.2.8`, `fallible_collections@0.5.2`, `fastrand@2.5.0`, `flate2@1.1.10`, `fontique@0.12.0`, `form_urlencoded@1.2.2`, `fs2@0.4.3`, `futf@0.1.5`, `hashbrown@0.16.1`, `hashbrown@0.17.1`, `heck@0.5.0`, `html5ever@0.35.0`, `httparse@1.10.1`, `idna@1.1.0`, `idna_adapter@1.2.2`, `indexmap@2.14.2`, `itertools@0.15.0`, `jpeg-decoder@0.3.2`, `leb128@0.2.7`, `lock_api@0.4.14`, `log@0.4.34`, `markup5ever@0.35.0`, `match_token@0.35.0`, `num-bigint@0.5.1`, `num-integer@0.1.47`, `num-traits@0.2.19`, `once_cell@1.21.4`, `parking_lot@0.12.5`, `parking_lot_core@0.9.12`, `parlance@0.1.1`, `parley@0.12.0`, `parley_data@0.12.0`, `percent-encoding@2.3.2`, `png@0.18.1`, `polling@3.11.0`, `pollster@1.0.1`, `regex-automata@0.4.18`, `renderdoc-sys@1.1.0`, `ring@0.17.14`, `roxmltree@0.21.2`, `rustc-hash@1.1.0`, `rustls-native-certs@0.8.5`, `rustls@0.23.46`, `scopeguard@1.2.0`, `servo_arc@0.4.3`, `simplecss@0.2.2`, `smallvec@1.16.4`, `smol_str@0.2.2`, `socket2@0.6.5`, `stable_deref_trait@1.2.1`, `stacker@0.1.25`, `string_cache@0.8.9`, `svgtypes@0.16.2`, `tempfile@3.27.0`, `tendril@0.4.3`, `tungstenite@0.28.0`, `unicase@2.10.0`, `unicode-normalization@0.1.26`, `unicode-segmentation@1.13.3`, `unicode-width@0.2.2`, `url@2.5.8`, `uuid@1.29.0`, `wasmparser@0.239.0`, `web_atoms@0.1.3`.
+Used by 78 graph package(s): `arrayvec@0.7.8`, `assert_matches@1.5.0`, `base64@0.22.1`, `base64@0.23.1`, `bitflags@2.13.2`, `cfg-if@1.0.5`, `concurrent-queue@2.5.0`, `crossbeam-utils@0.8.23`, `data-url@0.3.2`, `displaydoc@0.2.7`, `either@1.19.0`, `equivalent@1.0.3`, `errno@0.2.8`, `fallible_collections@0.5.2`, `fastrand@2.5.0`, `flate2@1.1.10`, `fontique@0.12.0`, `form_urlencoded@1.2.2`, `fs2@0.4.3`, `futf@0.1.5`, `fxhash@0.2.1`, `hashbrown@0.16.1`, `hashbrown@0.17.1`, `heck@0.5.0`, `html5ever@0.35.0`, `httparse@1.10.1`, `idna@1.1.0`, `idna_adapter@1.2.2`, `indexmap@2.14.2`, `itertools@0.15.0`, `jpeg-decoder@0.3.2`, `leb128@0.2.7`, `lock_api@0.4.14`, `log@0.4.34`, `mac@0.1.1`, `markup5ever@0.35.0`, `match_token@0.35.0`, `num-bigint@0.5.1`, `num-integer@0.1.47`, `num-traits@0.2.19`, `once_cell@1.21.4`, `parking_lot@0.12.5`, `parking_lot_core@0.9.12`, `parlance@0.1.1`, `parley@0.12.0`, `parley_data@0.12.0`, `percent-encoding@2.3.2`, `png@0.18.1`, `polling@3.11.0`, `pollster@1.0.1`, `regex-automata@0.4.18`, `renderdoc-sys@1.1.0`, `ring@0.17.14`, `roxmltree@0.21.2`, `rustc-hash@1.1.0`, `rustls-native-certs@0.8.5`, `rustls@0.23.46`, `scopeguard@1.2.0`, `servo_arc@0.4.3`, `simplecss@0.2.2`, `smallvec@1.16.4`, `smol_str@0.2.2`, `socket2@0.6.5`, `stable_deref_trait@1.2.1`, `stacker@0.1.25`, `string_cache@0.8.9`, `svgtypes@0.16.2`, `tempfile@3.27.0`, `tendril@0.4.3`, `tungstenite@0.28.0`, `unicase@2.10.0`, `unicode-normalization@0.1.26`, `unicode-segmentation@1.13.3`, `unicode-width@0.2.2`, `url@2.5.8`, `uuid@1.29.0`, `wasmparser@0.239.0`, `web_atoms@0.1.3`.
 
 ```text
                               Apache License
@@ -16706,7 +16715,7 @@ THE SOFTWARE.
 
 Found as: `crate-local:LICENSE-MIT`
 
-Used by 2 graph package(s): `new_debug_unreachable@1.0.6`, `ordered-float@5.5.1`.
+Used by 3 graph package(s): `mac@0.1.1`, `new_debug_unreachable@1.0.6`, `ordered-float@5.5.1`.
 
 ```text
 Copyright (c) 2015 Jonathan Reem

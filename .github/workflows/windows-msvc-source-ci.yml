@@ -1,4 +1,4 @@
-name: Windows MSVC source CI (no artifact upload)
+name: Windows MSVC staged one-file desktop CI (encrypted owner artifact)
 
 on:
   push:
@@ -14,10 +14,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  source-build-installer:
+  staged-one-file-desktop:
     if: github.repository == 'Open-Athelia/Athelia-Code' && github.ref == 'refs/heads/build/auth-msvc-20261231'
     runs-on: windows-2022
-    timeout-minutes: 240
+    timeout-minutes: 180
     env:
       CARGO_INCREMENTAL: '0'
       OPENCODE_RUNE_VERSION: '0.0.1-ci'
@@ -25,6 +25,7 @@ jobs:
       OPENCODE_RUNE_APP_NAME: Athelia
       OPENCODE_RUNE_WINDOW_TITLE: Athelia
       OPENCODE_RUNE_BUNDLE_CLI: '1'
+      OPENCODE_RUNE_ONE_FILE: '1'
       OPENCODE_CLI_VERSION: '2.4.6'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,27 +41,22 @@ jobs:
       - name: Guardrails
         shell: pwsh
         run: pwsh -NoProfile -File scripts/guardrails.ps1
-      - name: Build release app and single-file installer (source-only; no upload)
+      - name: Build staged one-file desktop only (no installer compression)
         shell: pwsh
         run: |
-          pwsh -NoProfile -File apps/installer/scripts/package.ps1 -Out ci-out -Profile release -Arch x64 -NoPgo
-      - name: Verify installer outputs, notices and bundled CLI
+          pwsh -NoProfile -File apps/installer/scripts/package.ps1 -Out ci-out -Profile release -Arch x64 -NoPgo -StageOnly
+      - name: Verify staged one-file desktop, runtime files, notices and corrected auth markers
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = Get-ChildItem ci-out -Filter '*-setup.exe' -File | Select-Object -First 1
-          $zip = Get-ChildItem ci-out -Filter '*.zip' -File | Select-Object -First 1
-          $tar = Get-ChildItem ci-out -Filter '*.tar.zst' -File | Select-Object -First 1
-          if (-not $setup -or $setup.Length -lt 1MB) { throw 'missing or empty single-file setup exe' }
-          if (-not $zip -or -not $tar) { throw 'missing release archives' }
-          $extract = Join-Path $env:RUNNER_TEMP 'athelia-ci-inspect'
-          if (Test-Path -LiteralPath $extract) { Remove-Item -Recurse -Force -LiteralPath $extract }
-          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extract -Force
+          $stage = 'ci-out/stage'
+          if (-not (Test-Path -LiteralPath $stage -PathType Container)) { throw 'missing staged desktop folder' }
+          if (Test-Path -LiteralPath (Join-Path $stage 'athelia.dll')) { throw 'one-file layout unexpectedly contains athelia.dll' }
           $required = @(
             'athelia.exe',
-            'athelia.dll',
             'opencode-cli.exe',
             'opencode-cli.version',
+            'notification-icon.png',
             'LICENSE',
             'THIRD_PARTY_NOTICES.md',
             'THIRD_PARTY_RUNTIME_LICENSES.md',
@@ -77,15 +73,18 @@ jobs:
             'licenses/OpenMono-OFL.txt'
           )
           foreach ($rel in $required) {
-            $path = Join-Path $extract $rel
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "missing staged file: $rel" }
+            $path = Join-Path $stage $rel
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) { throw "missing or empty staged file: $rel" }
           }
-          $cliVersion = (Get-Content -LiteralPath (Join-Path $extract 'opencode-cli.version') -Raw).Trim()
+          $cliVersion = (Get-Content -LiteralPath (Join-Path $stage 'opencode-cli.version') -Raw).Trim()
           if ($cliVersion -ne '2.4.6') { throw "unexpected bundled CLI version: $cliVersion" }
+          $i18n = Join-Path $stage 'i18n'
+          if (-not (Test-Path -LiteralPath $i18n -PathType Container)) { throw 'missing staged i18n folder' }
+          if (@(Get-ChildItem -LiteralPath $i18n -File).Count -eq 0) { throw 'empty staged i18n folder' }
           $hashes = @{
             'LICENSE' = 'b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021'
-            'THIRD_PARTY_NOTICES.md' = 'fe4a38cc07b2247ae607e8dec90f0625a6e949ce7cf45ae4fdc8a98352f8e213'
-            'THIRD_PARTY_RUNTIME_LICENSES.md' = 'f9ae5f6aadb00f679d5559d1af4dfb5d6e7b80afb6cc2b3a9cd7c4dfbaf56b95'
+            'THIRD_PARTY_NOTICES.md' = 'c1206aeb59260cb33b282254d32f4827bea983189e39324d64967e3d08bb4f29'
+            'THIRD_PARTY_RUNTIME_LICENSES.md' = 'a2c5563e8ce6c7d24812129ef42c3ba7f3c0df6966349143ab515f9176d4009a'
             'licenses/OpenCode-CLI-MIT.txt' = '625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b'
             'licenses/Bun-1.4.4-LICENSE.md' = '362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd'
             'licenses/Bun-1.4.4-docs-license.mdx' = '1fac2ad9eac5ba9e1e0ef0d2893108e7d7a17fae5afac60f4bb0bd403087f3ec'
@@ -95,17 +94,73 @@ jobs:
             'licenses/ADDENDUM-BUN-1.4.4-OPENCODE-CLI-2.4.6.md' = '536930358f5253f9a6b6af2612401b1cfb47aa8af90795dc7243b2206c3065a9'
           }
           foreach ($rel in $hashes.Keys) {
-            $actual = (Get-FileHash -LiteralPath (Join-Path $extract $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actual = (Get-FileHash -LiteralPath (Join-Path $stage $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($actual -ne $hashes[$rel]) { throw "staged hash mismatch for ${rel}: $actual" }
           }
-          $notices = Get-Content -LiteralPath (Join-Path $extract 'THIRD_PARTY_NOTICES.md') -Raw
+          $notices = Get-Content -LiteralPath (Join-Path $stage 'THIRD_PARTY_NOTICES.md') -Raw
           $leakPattern = '\[showing\s+lines|full\s+output\s+saved|output\s+truncated|\[truncated|Users[\\/][A-Za-z0-9_.-]+'
-          if ($notices -match $leakPattern) {
-            throw 'THIRD_PARTY_NOTICES.md contains a private path or truncation marker'
+          if ($notices -match $leakPattern) { throw 'THIRD_PARTY_NOTICES.md contains a private path or truncation marker' }
+
+          $authMarkers = @{
+            'apps/desktop/src/account/inference/mod.rs' = @('local_memory_command_allowed', 'if title.is_empty()')
+            'apps/desktop/src/plugin_host/services/net/response.rs' = @('plugin_model_gate_block')
+            'apps/desktop/src/workspace/servers/sidecar/ief_plugin.rs' = @('memory_command_deployed')
+            'apps/desktop/src/session/inbox/send.rs' = @('local_memory_command_allowed')
           }
-          $signature = Get-AuthenticodeSignature -LiteralPath $setup.FullName
-          Write-Host "Source-only CI installer built (unsigned; not uploaded, not for release): $($setup.Name) $($setup.Length) bytes signature=$($signature.Status)"
-          foreach ($file in @($setup, $zip, $tar)) {
-            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            Write-Host "CI-ONLY-NOT-RELEASED $hash  $($file.Name)  $($file.Length) bytes"
+          foreach ($rel in $authMarkers.Keys) {
+            $text = Get-Content -LiteralPath $rel -Raw
+            foreach ($marker in $authMarkers[$rel]) {
+              if (-not $text.Contains($marker)) { throw "corrected auth marker missing in ${rel}: ${marker}" }
+            }
           }
+
+          $digest = (Get-FileHash -LiteralPath (Join-Path $stage 'athelia.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cliDigest = (Get-FileHash -LiteralPath (Join-Path $stage 'opencode-cli.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+          "Commit: $env:GITHUB_SHA`nSHA256: $digest" | Set-Content -LiteralPath (Join-Path $stage 'build.txt') -Encoding ascii
+          $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $rel = [System.IO.Path]::GetRelativePath((Resolve-Path $stage).Path, $_.FullName).Replace('\', '/')
+            [ordered]@{
+              path = $rel
+              bytes = $_.Length
+              sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+          })
+          $manifest = [ordered]@{
+            schema = 'athelia.ci.owner-stage-manifest.v1'
+            commit = $env:GITHUB_SHA
+            runId = $env:GITHUB_RUN_ID
+            runAttempt = $env:GITHUB_RUN_ATTEMPT
+            ref = $env:GITHUB_REF
+            version = $env:OPENCODE_RUNE_VERSION
+            channel = $env:OPENCODE_RUNE_BUILD_CHANNEL
+            layout = 'one-file'
+            cliVersion = $cliVersion
+            atheliaExeSha256 = $digest
+            opencodeCliSha256 = $cliDigest
+            files = $files
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'build-manifest.json') -Encoding utf8
+          Write-Host "STAGED-ONE-FILE-OK commit=$env:GITHUB_SHA athelia=$digest cli=$cliDigest files=$($files.Count)"
+      - name: Zip staged files and encrypt for owner-only retrieval
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = (Join-Path (Get-Location) 'ci-out/owner-stage.zip')
+          if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Join-Path (Get-Location) 'ci-out/stage'), $zip, [System.IO.Compression.CompressionLevel]::Fastest, $false)
+          $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $enc = Join-Path (Get-Location) 'ci-out/owner-stage.enc'
+          node scripts/ci/owner-artifact-crypto.mjs encrypt $zip $enc scripts/ci/owner-artifact-public-key.pem | Set-Content -LiteralPath (Join-Path (Get-Location) 'ci-out/owner-stage.enc.metadata.json') -Encoding utf8
+          $encHash = (Get-FileHash -LiteralPath $enc -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$encHash  owner-stage.enc" | Set-Content -LiteralPath (Join-Path (Get-Location) 'ci-out/owner-stage.enc.sha256') -Encoding ascii
+          Write-Host "OWNER-ENCRYPTED-ARTIFACT zipSha256=$zipHash encSha256=$encHash zipBytes=$((Get-Item $zip).Length) encBytes=$((Get-Item $enc).Length)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: athelia-owner-encrypted-desktop-${{ github.sha }}
+          path: |
+            ci-out/owner-stage.enc
+            ci-out/owner-stage.enc.sha256
+            ci-out/owner-stage.enc.metadata.json
+          if-no-files-found: error
+          retention-days: 1
