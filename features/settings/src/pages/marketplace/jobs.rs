@@ -34,7 +34,13 @@ pub fn job_search(origin: &str, request_id: u64, query: Query, force_refresh: bo
         Ok(client) => client,
         Err(error) => return SettingsReply::MarketplaceSearchLoaded { request_id, query, cache_hit: false, loaded: Err(error), manifest: None },
     };
-    let manifest = match cache_lock(cache).manifest_for(&normalized_origin) {
+    // Drop the cache guard before any network fetch/put; holding the mutex across the match arm
+    // and re-locking it below would deadlock the marketplace job thread on a cache miss.
+    let cached_manifest = {
+        let guard = cache_lock(cache);
+        guard.manifest_for(&normalized_origin)
+    };
+    let manifest = match cached_manifest {
         Some(manifest) => Some(manifest),
         None => match client.manifest(cancel) {
             Ok(manifest) => {

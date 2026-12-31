@@ -27,13 +27,18 @@ impl HttpTransport for NativeTransport {
             return Err(HttpError::Other("refusing non-https marketplace URL".to_owned()));
         }
         let timeout = Duration::from_secs(request.timeout_secs.clamp(1, 120));
-        let cfg = net_trust::with_external_buffers(net_trust::agent_config())
+        let mut cfg = net_trust::with_external_buffers(net_trust::agent_config())
             .http_status_as_error(false)
             .https_only(!loopback_http)
             .max_redirects(0)
             .timeout_global(Some(timeout))
             .max_idle_connections(0)
             .max_idle_connections_per_host(0);
+        // Loopback verification origins must never be routed through an inherited/system proxy,
+        // matching the account HTTP client's loopback behavior.
+        if loopback_http {
+            cfg = cfg.proxy(None);
+        }
         let agent = net_trust::build_agent(cfg.build());
         let mut response = agent
             .get(&request.url)
