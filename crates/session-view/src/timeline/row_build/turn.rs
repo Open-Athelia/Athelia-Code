@@ -8,7 +8,6 @@ use rune::{El, col};
 
 use super::{RowShell, hold_math_if, stream_key};
 use super::super::group_hash::{self, RowMemoContext, extra_after_for, steps_from_locs};
-use super::super::row_height::{self, FLAG_MATH, FLAG_MERMAID};
 use super::super::stamp_cache::{self, CacheWrite, TimelineRowCtx};
 use super::super::{Projection, RowSpec, TurnRow, TurnRowKind, entries_in, footer_text};
 use crate::TimelineHost;
@@ -193,65 +192,27 @@ impl RowSpec {
                 if let Some((first, last)) = group.first().zip(group.last()) {
                     let range = start + first.entry as usize..start + last.entry as usize + 1;
                     let slice = &t.messages[start..range.end];
-                    let default_open = detail.expanded(Category::Thinking);
                     if let Some(steps) = steps_from_locs(group, slice, script_diffs)
                         && let Some(Step::Thought { msg, index, .. }) = steps.first()
                     {
                         let (msg, index) = (*msg, *index);
-                        let (open, shutting) = if s.expanded().none_touched() {
-                            (default_open, false)
-                        } else {
-                            let rkey = format!("r-{msg}-{index}");
-                            let o = crate::disclosure::is_open(s, &rkey, default_open);
-                            (o, !o && crate::disclosure::is_shutting(s, &rkey))
-                        };
-                        let (mut has_math, mut has_mermaid) = (false, false);
-                        let mut stream_meta = Vec::new();
-                        let content_hash = if open || shutting {
-                            let mut h = DefaultHasher::new();
-                            1u8.hash(&mut h);
-                            for (i, (st, loc)) in steps.iter().zip(group.iter()).enumerate() {
-                                if let Step::Thought { msg, index, body, took_ms, started } = st {
-                                    let part_streaming = live && took_ms.is_none();
-                                    if !part_streaming && body.is_settled() {
-                                        let m = body.may_have_math();
-                                        let d = body.may_have_mermaid();
-                                        has_math |= m;
-                                        has_mermaid |= d;
-                                        (0u8, msg, index, body.len(), body.content_hash(), m, d, took_ms, started).hash(&mut h);
-                                    } else {
-                                        let cow = body.as_cow();
-                                        let (scan, meta) = stream_key::reasoning_scan_and_meta(s, t, start + loc.entry as usize, loc.part as usize, msg, &self.key, cow.as_ref(), part_streaming);
-                                        has_math |= scan.has(FLAG_MATH);
-                                        has_mermaid |= scan.has(FLAG_MERMAID);
-                                        (1u8, msg, index, scan.hash, body.len(), took_ms, started).hash(&mut h);
-                                        stream_meta.resize(i, crate::style::ThoughtStreamMeta::default());
-                                        stream_meta.push(meta);
-                                    }
-                                }
-                            }
-                            hold_math_if(s, has_math);
-                            h.finish()
-                        } else {
-                            let eff_thinking = live && (*thinking || steps.iter().any(|st| matches!(st, Step::Thought { took_ms: None, .. })));
-                            let took: Option<i64> = steps.iter().map(|st| match st { Step::Thought { took_ms, .. } => *took_ms, _ => None }).sum();
-                            let secs = took.filter(|&ms| !eff_thinking && ms >= 1000).map(|ms| (ms as f64 / 1000.0).round() as i64);
-                            let has_details = steps.iter().any(|st| matches!(st, Step::Thought { body, .. } if !body.is_blank()));
-                            let raw_heading = steps.iter().rev().find_map(|st| match st { Step::Thought { body, .. } => body.heading(), _ => None });
-                            let mut h = DefaultHasher::new();
-                            (0u8, msg, index, eff_thinking, secs, has_details, raw_heading).hash(&mut h);
-                            h.finish()
-                        };
-                        let copied = (open || shutting).then(|| crate::copied::stamp(s));
-                        let async_ver = (has_math.then(|| row_height::math_row_version_tracked(&self.key)), has_mermaid.then(|| (s.diagrams().open_id(), rune_kit::mermaid::web_ready_generation())));
-                        let ver = (turn_cx, content_hash, group.as_ref(), [live, *thinking, open, shutting], [pt.to_bits(), fade.to_bits()], copied, async_ver);
+                        // Thought rows are status-only: never scan, decompress, expand, or expose
+                        // private reasoning bodies. Only live elapsed seconds change the row.
+                        let eff_thinking = live && (*thinking || steps.iter().any(|st| matches!(st, Step::Thought { took_ms: None, .. })));
+                        let took: Option<i64> = steps.iter().map(|st| match st { Step::Thought { took_ms, .. } => *took_ms, _ => None }).sum();
+                        let live_tick = eff_thinking.then(|| s.now_second_ms());
+                        let mut h = DefaultHasher::new();
+                        (0u8, msg, index, eff_thinking, took, live_tick).hash(&mut h);
+                        let content_hash = h.finish();
+                        let copied: Option<u64> = None;
+                        let async_ver: (Option<u64>, Option<(u64, u64)>) = (None, None);
+                        let ver = (turn_cx, content_hash, group.as_ref(), [live, *thinking], [pt.to_bits(), fade.to_bits()], copied, async_ver);
                         let ver_hash = stamp_cache::hash_content_ver(stamp_cache::TAG_THOUGHT, ver);
                         if let Some(w) = cache && !live {
-                            stamp_cache::store(s, t, self, proj, ctx, w, ver_hash, range.end, has_math, has_math, None, Box::new([]));
+                            stamp_cache::store(s, t, self, proj, ctx, w, ver_hash, range.end, false, false, None, Box::new([]));
                         }
                         return Some(self.memo_row_hashed(p, shell, ver_hash, || {
-                            let build = || self.wrap(s, turns::thought_row_with_stream(s, p, &steps, &stream_meta, live, *thinking, fade, pt));
-                            if has_math { rune_kit::math::collect(&self.key, build) } else { build() }
+                            self.wrap(s, turns::thought_row_with_stream(s, p, &steps, &[], live, *thinking, fade, pt))
                         }));
                     }
                 }
@@ -353,34 +314,7 @@ impl RowSpec {
             }
             TurnRowKind::Thought { thinking, group } => {
                 if let Some((_, steps)) = steps_through_last(t, start, group, script_diffs) {
-                    let default_open = detail.expanded(Category::Thinking);
-                    let needs_body = match steps.first() {
-                        Some(Step::Thought { msg, index, .. }) => {
-                            let rkey = format!("r-{msg}-{index}");
-                            crate::disclosure::is_open(s, &rkey, default_open) || crate::disclosure::is_shutting(s, &rkey)
-                        }
-                        _ => false,
-                    };
-                    let stream_meta: Vec<_> = if needs_body {
-                        steps
-                            .iter()
-                            .zip(group.iter())
-                            .filter_map(|(st, loc)| match st {
-                                Step::Thought { msg, body, took_ms, .. } => {
-                                    let part_streaming = live && took_ms.is_none();
-                                    if !part_streaming && body.is_settled() {
-                                        return Some(crate::style::ThoughtStreamMeta::default());
-                                    }
-                                    let cow = body.as_cow();
-                                    Some(stream_key::reasoning_scan_and_meta(s, t, start + loc.entry as usize, loc.part as usize, msg, &self.key, cow.as_ref(), part_streaming).1)
-                                }
-                                _ => None,
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    return self.wrap(s, turns::thought_row_with_stream(s, p, &steps, &stream_meta, live, *thinking, fade, pt));
+                    return self.wrap(s, turns::thought_row_with_stream(s, p, &steps, &[], live, *thinking, fade, pt));
                 }
             }
             TurnRowKind::Calls { kind: ckind, after_changes, script_loc, group } => {

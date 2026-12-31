@@ -74,7 +74,8 @@ pub(super) fn for_text_part<S: TimelineHost>(
 
 /// Computes incremental `TextScan` and `(StreamSourceKey, MarkdownHints)` for one `Part::Reasoning`
 /// slot so expanded live thinking parses appended chunks in `O(delta)`.
-#[allow(clippy::too_many_arguments)]
+/// Retained only for historical compatibility; reasoning bodies are private and no longer scanned.
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(in crate::timeline) fn reasoning_scan_and_meta<S: TimelineHost>(
     s: &S,
     t: &Transcript,

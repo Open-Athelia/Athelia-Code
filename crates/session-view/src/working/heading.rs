@@ -1,7 +1,5 @@
 //! Live thought summary heading extraction and linear-masked vertical drum beside "Thinking".
 
-use std::borrow::Cow;
-
 use opencode_kit::model::ReasoningText;
 use opencode_ui::drum::Drum;
 use opencode_ui::roll::HEADING_STAGGER;
@@ -108,6 +106,7 @@ pub fn live_thoughts<'a>(messages: &'a [opencode_kit::model::Message], detail: &
             parts.push(crate::style::ThoughtPart { body, streaming });
         }
     }
-    let heading = parts.iter().rev().find_map(|p| p.body.heading().map(Cow::into_owned));
+    // Privacy invariant: never derive or display headings from private reasoning text.
+    let heading = None;
     Some(LiveThoughts { key: format!("r-{msg}-{idx}"), parts, heading, has_details })
 }

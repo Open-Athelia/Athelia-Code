@@ -398,7 +398,8 @@ pub(super) fn transcript_refs_stamp(s: &App, shown: &str) -> u64 {
                                     }
                                     let next_cursor = match part {
                                         Part::Text { text } => scan_tail(&mut entry.ids, &mut entry.overflow, shown, pi, part_gen, prev, t.text_append_proof(mi, pi).map_or(0, |p| p.epoch.get()), text.as_live_str(), text.may_have_session_id(), || text.as_cow()),
-                                        Part::Reasoning { text, .. } => scan_tail(&mut entry.ids, &mut entry.overflow, shown, pi, part_gen, prev, t.reasoning_append_proof(mi, pi).map_or(0, |p| p.epoch.get()), text.as_live_str(), text.may_have_session_id(), || text.as_cow()),
+                                        // Reasoning is private: never scan or surface its text.
+                                        Part::Reasoning { .. } => TailCursor { part_idx: pi as u32, part_gen, append_epoch: 0, scanned_bytes: 0 },
                                         Part::Tool(tool) => {
                                             scan_tool(&mut entry.ids, &mut entry.overflow, shown, tool);
                                             TailCursor { part_idx: pi as u32, part_gen, append_epoch: 0, scanned_bytes: 0 }
@@ -419,11 +420,7 @@ pub(super) fn transcript_refs_stamp(s: &App, shown: &str) -> u64 {
                                                 scan_text(&mut entry.ids, &mut entry.overflow, shown, &text.as_cow());
                                             }
                                         }
-                                        Part::Reasoning { text, .. } => {
-                                            if text.may_have_session_id() {
-                                                scan_text(&mut entry.ids, &mut entry.overflow, shown, &text.as_cow());
-                                            }
-                                        }
+                                        Part::Reasoning { .. } => {}
                                         Part::Tool(tool) => scan_tool(&mut entry.ids, &mut entry.overflow, shown, tool),
                                     }
                                 }

@@ -21,13 +21,23 @@ pub(super) fn stage_card(op: &Op, p: &Pal, header: El, body: El) -> El {
         .radius(8.0)
         .fill(p.layer1)
         .border(1.0, p.border_muted)
+        .role("region")
+        .label(op.label.clone())
         .child(header)
         .child(body)
 }
 
-pub(super) fn file_line_row(p: &Pal, key: String, number: u32, line: &str, highlight: bool) -> El {
+pub(super) fn file_line_row(
+    p: &Pal,
+    key: String,
+    number: u32,
+    line: &str,
+    highlight: bool,
+    lang: Option<&'static str>,
+) -> El {
     let mut row_el = row()
         .key(key)
+        .label(t!("rune.a11y.diff.line", line = number, code = line))
         .w_full()
         .h(17.0)
         .px(6.0)
@@ -37,6 +47,7 @@ pub(super) fn file_line_row(p: &Pal, key: String, number: u32, line: &str, highl
     if highlight {
         row_el = row_el.fill(p.accent.alpha(0.12));
     }
+    let spans = super::snippets::line_spans(p, lang, line);
     row_el
         .child(
             text(format!("{number:>4}"))
@@ -48,6 +59,7 @@ pub(super) fn file_line_row(p: &Pal, key: String, number: u32, line: &str, highl
             text(line.to_owned())
                 .font(STAGE_CODE)
                 .color(p.text)
+                .spans(spans)
                 .truncate()
                 .grow(1.0)
                 .shrink()
@@ -55,10 +67,17 @@ pub(super) fn file_line_row(p: &Pal, key: String, number: u32, line: &str, highl
         )
 }
 
-pub(super) fn diff_line_row(p: &Pal, key: String, kind: DiffKind, number: Option<u32>, line: &str) -> El {
+pub(super) fn diff_line_row(
+    p: &Pal,
+    key: String,
+    kind: DiffKind,
+    number: Option<u32>,
+    line: &str,
+    lang: Option<&'static str>,
+) -> El {
     let (fill, marker_color, text_color) = match kind {
-        DiffKind::Added => (Some(p.accent.alpha(0.14)), p.accent, p.text),
-        DiffKind::Removed => (Some(p.danger.alpha(0.12)), p.danger, p.muted),
+        DiffKind::Added => (Some(p.diff.add_line), p.success, p.text),
+        DiffKind::Removed => (Some(p.diff.del_line), p.danger, p.muted),
         DiffKind::Context => (None, p.faint, p.muted),
     };
     let marker = match kind {
@@ -69,8 +88,15 @@ pub(super) fn diff_line_row(p: &Pal, key: String, kind: DiffKind, number: Option
     let num = number
         .map(|n| format!("{n:>4}"))
         .unwrap_or_else(|| "    ".to_owned());
+    let label = match (kind, number) {
+        (DiffKind::Added, Some(n)) => t!("rune.a11y.diff.added", line = n, code = line),
+        (DiffKind::Removed, Some(n)) => t!("rune.a11y.diff.removed", line = n, code = line),
+        (_, n) => t!("rune.a11y.diff.line", line = n.unwrap_or(0), code = line),
+    };
+    let spans = super::snippets::line_spans(p, lang, line);
     let mut row_el = row()
         .key(key)
+        .label(label)
         .w_full()
         .h(17.0)
         .px(6.0)
@@ -96,6 +122,7 @@ pub(super) fn diff_line_row(p: &Pal, key: String, kind: DiffKind, number: Option
             text(line.to_owned())
                 .font(STAGE_CODE)
                 .color(text_color)
+                .spans(spans)
                 .truncate()
                 .grow(1.0)
                 .shrink()
@@ -112,6 +139,8 @@ pub(super) fn file_stage(
     waiting: bool,
 ) -> Option<El> {
     let path = op.follow.as_ref()?.path.clone();
+    let lang = super::snippets::lang_for_path(&path);
+    let display_path = super::snippets::clean_line(&path, 160);
     let (chip_label, chip_color) = match (kind, &op.status) {
         (StageKind::Read, _) => (t!("rune.athelia.execution.stage.read").to_owned(), p.accent),
         (StageKind::Edit, ToolStatus::Pending) => (
@@ -140,6 +169,19 @@ pub(super) fn file_stage(
     };
     let mut meta_items: Vec<El> = Vec::new();
     let mut body = col().key("stage-body").w_full().px(6.0).gap(1.0).shrink();
+    if let Some(error) = op.tool.payload.summary().error().filter(|e| !e.trim().is_empty()) {
+        let bounded = super::snippets::bounded_error(error);
+        if !bounded.is_empty() {
+            body = body.child(
+                text(bounded)
+                    .key("stage-error")
+                    .font(META)
+                    .color(p.warning)
+                    .wrap()
+                    .w_full(),
+            );
+        }
+    }
     let completed_edit = kind == StageKind::Edit && op.status == ToolStatus::Completed;
     let completed_read = kind == StageKind::Read && op.status == ToolStatus::Completed;
     let mut rendered = false;
@@ -182,6 +224,7 @@ pub(super) fn file_stage(
                     *diff_kind,
                     *number,
                     content,
+                    lang,
                 ));
             }
             // Keep the stage card compact: long diffs scroll inside the card (full diff access)
@@ -237,6 +280,7 @@ pub(super) fn file_stage(
                 number,
                 &content,
                 highlight,
+                lang,
             ));
         }
     }
@@ -263,7 +307,7 @@ pub(super) fn file_stage(
                 body = body.child(
                     text(t!(
                         "rune.athelia.execution.stage.loading",
-                        target = path.clone()
+                        target = display_path.clone()
                     ))
                     .font(META)
                     .color(p.muted)
@@ -333,6 +377,7 @@ pub(super) fn file_stage(
                         number,
                         &content,
                         highlight,
+                        lang,
                     ));
                 }
             }
@@ -347,7 +392,7 @@ pub(super) fn file_stage(
         .shrink()
         .child(icon(&ic::FILE_DOCUMENT, 13.0).color(p.icon_muted).shrink())
         .child(
-            text(path)
+            text(display_path)
                 .font(STAGE_PATH)
                 .color(p.text)
                 .truncate()
@@ -365,18 +410,25 @@ pub(super) fn shell_stage(p: &Pal, op: &Op, waiting: bool) -> El {
     let command = summary
         .input
         .command()
-        .map(str::to_owned)
-        .or_else(|| summary.command().map(str::to_owned))
+        .or_else(|| summary.command())
+        .map(|raw| super::snippets::clean_line(raw, 160))
         .unwrap_or_else(|| op.label.clone());
     let completed = op.status == ToolStatus::Completed;
-    let failed = op.status == ToolStatus::Error
-        || summary.timeout
-        || summary.interrupted
-        || matches!(summary.meta_status(), Some("timeout" | "killed"))
-        || summary.error().is_some();
+    let cancelled = shell_cancelled(summary);
+    let failed = !cancelled
+        && (op.status == ToolStatus::Error
+            || summary.timeout
+            || summary.exit().is_some_and(|code| code != 0)
+            || matches!(summary.meta_status(), Some("timeout"))
+            || summary.error().is_some());
     let pending_approval =
         waiting && matches!(op.status, ToolStatus::Pending | ToolStatus::Running);
-    let (chip_label, chip_color) = if failed {
+    let (chip_label, chip_color) = if cancelled {
+        (
+            t!("ui.timeline.shell.stopped").to_owned(),
+            p.muted,
+        )
+    } else if failed {
         (
             t!("rune.athelia.execution.stage.failed").to_owned(),
             p.warning,
@@ -416,9 +468,10 @@ pub(super) fn shell_stage(p: &Pal, op: &Op, waiting: bool) -> El {
         .unwrap_or_default();
     let truncated = op.tool.payload.output_len(&op.status) > STAGE_OUTPUT_LIMIT;
     let normalized = raw.replace('\r', "");
+    let mut mask = super::snippets::SecretMask::new();
     let mut lines: Vec<String> = normalized
         .split('\n')
-        .map(|l| clip_chars(&l.replace('\t', "    "), 140))
+        .map(|l| mask.clean(l, super::snippets::SNIPPET_LINE_CHARS))
         .collect();
     while lines.last().is_some_and(|l| l.trim().is_empty()) {
         lines.pop();
@@ -427,12 +480,31 @@ pub(super) fn shell_stage(p: &Pal, op: &Op, waiting: bool) -> El {
         lines = lines.split_off(lines.len() - STAGE_SHELL_LINES);
     }
     let mut body = col().key("stage-body").w_full().px(12.0).gap(1.0).shrink();
+    let mut shown_error = false;
+    if failed
+        && let Some(error) = summary.error().filter(|e| !e.trim().is_empty())
+    {
+        let bounded = super::snippets::bounded_error(error);
+        if !bounded.is_empty() {
+            shown_error = true;
+            body = body.child(
+                text(bounded)
+                    .key("stage-error")
+                    .font(STAGE_CODE)
+                    .color(p.warning)
+                    .wrap()
+                    .w_full(),
+            );
+        }
+    }
     if lines.is_empty() {
-        body = body.child(
-            text(t!("rune.athelia.execution.stage.no_output"))
-                .font(STAGE_CODE)
-                .color(p.faint),
-        );
+        if !shown_error {
+            body = body.child(
+                text(t!("rune.athelia.execution.stage.no_output"))
+                    .font(STAGE_CODE)
+                    .color(p.faint),
+            );
+        }
     } else {
         if truncated {
             body = body.child(
@@ -490,60 +562,4 @@ pub(super) fn stage_request(session: &str, op: &Op, kind: StageKind) -> Option<(
         kind == StageKind::Edit && matches!(op.status, ToolStatus::Running | ToolStatus::Completed);
     let ensure = kind == StageKind::Edit && op.status == ToolStatus::Pending;
     Some((key, path, force, ensure))
-}
-
-/// The live work stage rendered inline inside the running turn's tail (below the work steps,
-/// above the Working status). It follows the current operation's real artifact: read previews
-/// open when the read lands, edits show the proposed/real file and applied patch, and shell
-/// calls show the real command and output. The next operation replaces it; the settled turn
-/// closes it automatically.
-pub(in crate::shell::view) fn inline_stage(s: &App, p: &Pal, session: &str) -> Option<El> {
-    let vis = *s.kernel.slots.untracked(&super::VISIBILITY);
-    // Live activity off -> no stage; expanded operation history is an overlay under the strip,
-    // so the inline stage steps aside while it is open instead of colliding beneath it.
-    if !vis.live || vis.history {
-        return None;
-    }
-    let view = build_turn(s, session)?;
-    let (_, op, kind) = stage_op(&view)?;
-    let waiting = view.state == ExecState::Waiting;
-    let stage = match kind {
-        StageKind::Shell => shell_stage(p, op, waiting),
-        StageKind::Read | StageKind::Edit => file_stage(s, p, session, op, kind, waiting)?,
-    };
-    let stage_req = stage_request(session, op, kind);
-    let sid = session.to_owned();
-    Some(stage.on_layout_tx(move |s: &mut App, _rect, _tx: &mut Tx| {
-        if let Some((key, path, force, ensure)) = &stage_req
-            && s.kernel.slots.untracked(&super::FOLLOW).stage.as_deref() != Some(key.as_str())
-        {
-            s.kernel.slots.get_mut(&super::FOLLOW).stage = Some(key.clone());
-            if *force {
-                crate::files::read_file(s, &sid, path, true);
-            } else if *ensure {
-                s.ensure_file_loaded(&sid, path);
-            }
-        }
-    }))
-}
-
-/// Memo stamp for the inline live stage: refreshes the timeline area when the selected stage
-/// operation/state changes (so read previews open when the read lands and each tool swap mounts
-/// its own card) or when the shown session's file documents load/refresh.
-pub(in crate::shell::view) fn inline_stage_stamp(s: &App, session: &str) -> u64 {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    let vis = *s.kernel.slots.untracked(&super::VISIBILITY);
-    let docs = s
-        .files_untracked()
-        .sessions
-        .get(session)
-        .map(|ws| ws.docs_rev)
-        .unwrap_or(0);
-    let Some(memo) = stage_memo(s, session) else {
-        return docs ^ u64::from(vis.live);
-    };
-    let selected = (vis.live && !vis.history).then_some(memo.selected).flatten();
-    let mut h = DefaultHasher::new();
-    (memo.state_tag, vis.live, vis.history, docs, selected).hash(&mut h);
-    h.finish()
 }

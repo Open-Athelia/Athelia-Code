@@ -35,88 +35,36 @@ pub(crate) fn streaming_motion<S: TimelineHost>(s: &S) -> bool {
     s.smooth_timeline() && !s.software_decorative_reduced() && !s.reduced_motion()
 }
 
-/// A thought's Markdown: 13/20 at the body weight (`message-part.css:677-682`), stepping up to
-/// 13.5/21.5 in High-readability mode.
-const THOUGHT: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
-
-fn thought_font() -> TextStyle {
-    if opencode_ui::readability::active() {
-        TextStyle::new(13.5, 430.0).lh(21.5).tracking(0.05).features("'cv05' 1")
-    } else {
-        THOUGHT
-    }
-}
-
-/// Between the thoughts of one row (`timeline-next.css:40-45`: `gap: 12px`).
-const THOUGHT_RUN_GAP: f32 = 12.0;
 /// Empty vertical overhang on each side of a 16 pt line inside a 28 pt disclosure trigger.
 pub(crate) const TRIGGER_INSET: f32 = 6.0;
 
-/// One thought of a row of thoughts ([`reasoning`]): its words, and whether the model is still
-/// writing it.
+/// One thought of a row of thoughts ([`reasoning`]). The underlying private reasoning body is
+/// never rendered, searched, or exposed; callers keep it only as the transcript's own record.
 pub struct ThoughtPart<'a> {
     pub body: &'a opencode_kit::model::ReasoningText,
     pub streaming: bool,
 }
 
-/// Per-part incremental Markdown streaming metadata for [`reasoning_body`] (`StreamSourceKey`
-/// from `Transcript::reasoning_append_proof` and `MarkdownHints` from `text_scan`).
+/// Legacy streaming metadata retained for signature compatibility; reasoning bodies are private
+/// and never rendered or streamed into the UI.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ThoughtStreamMeta {
+    #[allow(dead_code)]
     pub(crate) stream_key: Option<rune_kit::markdown::StreamSourceKey>,
+    #[allow(dead_code)]
     pub(crate) hints: Option<MarkdownHints>,
 }
 
-/// A thought in a tool group, as Desktop's `AssistantReasoningContent` (`message-content.tsx`)
-/// draws it in a compact `BasicTool`: a 28 pt trigger reading "Thought" (plus how long it took
-/// once >= 1 s), or "Thinking" shimmering with its latest heading while it streams shut, the
-/// disclosure triangle 6 after them, shown under the pointer and while open
-/// (`collapsible.css:27-45`); open, the thought in 13/20 muted Markdown 4 below, 12 in
-/// (`basic-tool.css:350-354`, `message-part.css:672-709`). `secs` is `None` until it finishes;
-/// `live`, the turn still runs.
-///
-/// The New timeline's `ThoughtRow` (`timeline-next/tools/thought.tsx`) reads like a row of
-/// activity: while shut, settled thoughts keep their summary heading in `p.muted` beside
-/// "Thought" and omit sub-10 s durations inline (appending a faint `· 14s` once `>= 10 s` and
-/// keeping exact seconds on the hover tooltip; intentional difference from official's plain
-/// `Thought 4s`), while opening hides the duplicate heading and shows `Thought` plus exact
-/// duration above the thought hung from the nested rail ([`nested`]).
-///
-/// Thoughts one after another are one such row (anomalyco/opencode#66349): `parts` in order,
-/// `secs` what they took together, and opening shows each in turn, a paragraph (12) apart
-/// (`timeline-next.css:40-45`, `reasoning-part-run`). `thinking`: the row reads Thinking.
+/// A thought row reads only as a neutral status: "Thinking" (shimmering while live) or "Thought",
+/// with elapsed/measured seconds. Private reasoning tokens, Markdown, and headings extracted from
+/// them are never shown and there is no disclosure body to open.
 #[allow(clippy::too_many_arguments)]
 pub fn reasoning<S: TimelineHost>(s: &S, p: &Pal, key: &str, parts: &[ThoughtPart], secs: Option<i64>, thinking: bool, open: bool, fade: f32) -> El {
     reasoning_at(s, p, key, parts, secs, thinking, open, fade, sticky_top())
 }
 
-/// Fallback expanded body height estimate (points) for a run of thoughts when the open row has
-/// not yet been measured, used by the pinned-end collapse sweep cap (`disclosure::FOLD_TRAVEL_CAP`).
-pub(crate) fn thought_height_hint(parts: &[ThoughtPart]) -> f32 {
-    const LINE_H: f32 = 20.0;
-    const PARA_GAP: f32 = 12.0;
-    // Rough average characters per line at the thought font size inside the timeline column.
-    const CHARS_PER_LINE: f32 = 68.0;
-    let (mut total, mut non_empty) = (NESTED_GAP, 0usize);
-    for part in parts {
-        if part.body.is_blank() { continue; }
-        let cow = part.body.as_cow();
-        let trimmed = cow.trim();
-        if trimmed.is_empty() { continue; }
-        if non_empty > 0 { total += THOUGHT_RUN_GAP; }
-        non_empty += 1;
-        for (pi, para) in trimmed.split("\n\n").map(str::trim).filter(|s| !s.is_empty()).enumerate() {
-            if pi > 0 { total += PARA_GAP; }
-            for line in para.lines() {
-                total += (line.trim().chars().count().max(1) as f32 / CHARS_PER_LINE).ceil() * LINE_H;
-            }
-        }
-    }
-    if non_empty == 0 { 0.0 } else { total }
-}
-
-/// Like [`reasoning`], pinning an open header `sticky` points below the scroll viewport's top
-/// (`opencode#65246`, matching open tool groups in `turns::group` and `compaction::quiet_view`).
+/// Like [`reasoning`], keeping the historical `sticky` argument for callers. A status row never
+/// pins a header because it has no expanded body.
 #[allow(clippy::too_many_arguments)]
 pub fn reasoning_at<S: TimelineHost>(s: &S, p: &Pal, key: &str, parts: &[ThoughtPart], secs: Option<i64>, thinking: bool, open: bool, fade: f32, sticky: f32) -> El {
     reasoning_in_row(s, p, key, None, parts, &[], secs, thinking, open, fade, sticky)
@@ -125,195 +73,35 @@ pub fn reasoning_at<S: TimelineHost>(s: &S, p: &Pal, key: &str, parts: &[Thought
 /// Like [`reasoning_at`], naming the owning timeline row (`row_key`) when it is not the default
 /// standalone `th-{msg}-{index}` (for example a thought-only `c-*` group or a nested `r-*` step).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, row_key: Option<&str>, parts: &[ThoughtPart], stream_meta: &[ThoughtStreamMeta], secs: Option<i64>, thinking: bool, open: bool, fade: f32, sticky: f32) -> El {
+pub(crate) fn reasoning_in_row<S: TimelineHost>(s: &S, p: &Pal, key: &str, _row_key: Option<&str>, _parts: &[ThoughtPart], _stream_meta: &[ThoughtStreamMeta], secs: Option<i64>, thinking: bool, _open: bool, _fade: f32, _sticky: f32) -> El {
     let streaming = thinking;
-    // What it shows untouched: Timeline detail's Thinking setting, live and settled alike.
-    let default_open = s.timeline_detail().expanded(crate::detail::Category::Thinking);
-    // Shutting, the thought stays mounted under the row's clip while its height folds away;
-    // `open` stays as the press sees it, so a press mid-fold springs it back (never a snap).
-    let closing = crate::disclosure::is_shutting(s, key);
-    // `hideDetails={props.parts.every((part) => !part.text.trim())}` (`thought.tsx:50`).
-    let has_details = parts.iter().any(|part| !part.body.is_blank());
-    let open = open && has_details;
-    let closing = closing && has_details;
     let thinking_word = opencode_i18n::t!("ui.sessionTurn.status.thinking");
     let thought_word = opencode_i18n::t!("ui.message.thought");
     let title = if streaming { crate::working::shimmer(s, p, thinking_word, UI) } else { text(thought_word).font(UI).color(p.muted) };
-    // Never surface private reasoning text in the collapsed row: the compact trigger carries only
-    // the neutral label and its measured duration. The full body remains an explicit user action.
+    // Privacy invariant: show only neutral status + elapsed/measured duration. Never expose raw
+    // reasoning text, Markdown, or any heading derived from private reasoning.
     let settled_secs = (!streaming).then_some(secs).flatten().filter(|&n| n > 0);
-    let duration = settled_secs.map(|n| crate::turns::elapsed(n * 1000));
+    let live_secs = streaming.then_some(secs).flatten().filter(|&n| n >= 0);
+    let duration = live_secs.or(settled_secs).map(|n| crate::turns::elapsed(n * 1000));
     let label = match (streaming, duration.as_deref()) {
-        (true, _) => thinking_word.to_string(),
+        (true, Some(took)) => format!("{thinking_word} \u{00b7} {took}"),
+        (true, None) => thinking_word.to_string(),
         (false, Some(took)) => format!("{thought_word} \u{00b7} {took}"),
         (false, None) => thought_word.to_string(),
     };
     let tnum = UI.features("'tnum' 1");
-    // Its words as official's trigger names itself from them, "Thought 4s": the texts below are
-    // nothing new for a reader. Keep the heading drum mounted across open/close on `SLIDE`
-    // (`tail::status_row`) so its clipped width leads `▾` instead of leaving a fading duplicate.
-    let sw_quiet = s.software_decorative_reduced();
-    let quiet = s.reduced_motion() || sw_quiet;
-    let mut trigger = row()
-        .key("trigger").label(label).busy(streaming).w_full().min_w(0.0).h(28.0).gap(0.0).center_y().radius(4.0);
-    if !sw_quiet {
-        trigger = trigger.animate_layout().animated_changes().motion(opencode_ui::roll::SLIDE);
+    let quiet = s.reduced_motion() || s.software_decorative_reduced();
+    let mut line = row()
+        .key("trigger").label(label).busy(streaming).role("status")
+        .w_full().min_w(0.0).h(28.0).gap(6.0).center_y().radius(4.0);
+    if !quiet {
+        line = line.animate_layout().animated_changes().motion(opencode_ui::roll::SLIDE);
     }
-    trigger = trigger.child(title.key(if streaming { "thinking" } else { "thought" }));
-    if duration.is_some() {
-        let secondary = match (open, duration.as_deref()) {
-            (_, Some(took)) => format!("\t{took}"),
-            _ => String::new(),
-        };
-        let sec_label = secondary.trim_start_matches('\t').replace('\t', " ");
-        let line = UI.line_px();
-        let (muted, faint) = (p.muted, p.faint);
-        let render_face = move |words: &str, _live: bool| -> El {
-            let head_el = |w: &str| {
-                let h = text(w.to_owned()).key("a").font(UI).color(muted);
-                if quiet { h.shrink().min_w(0.0).truncate_fade() } else { h }
-            };
-            let base = row().key("label").min_w(0.0).h(line).center_y();
-            let label = match words.split_once('\t') {
-                Some(("", took)) => base.child(text(took.to_owned()).key("a").font(tnum).color(muted)),
-                Some((head, tail_dur)) => base.gap(6.0).child(head_el(head)).child(text(tail_dur.to_owned()).key("b").font(tnum).color(faint)),
-                None => base.child(head_el(words)),
-            };
-            if quiet { label.shrink() } else { label.w_full() }
-        };
-        let measure_face = move |words: &str| -> f32 {
-            match words.split_once('\t') {
-                Some(("", took)) => rune::text::measure(took, &[], tnum, None).0,
-                Some((head, tail_dur)) => rune::text::measure(head, &[], UI, None).0 + 6.0 + rune::text::measure(tail_dur, &[], tnum, None).0,
-                None => rune::text::measure(words, &[], UI, None).0,
-            }
-        };
-        let edge_x = if has_details { 6.0 } else { opencode_ui::roll::EDGE_X };
-        trigger = trigger.child(
-            opencode_ui::drum::Drum::new(format!("heading/{key}"), secondary, UI, p.muted)
-                .label(sec_label).lead(6.0).pad_y(TRIGGER_INSET).edge_x(edge_x).shrink(true).reduced(quiet)
-                .face(&render_face).measure(&measure_face).build().key("heading"),
-        );
+    line = line.child(title.key(if streaming { "thinking" } else { "thought" }));
+    if let Some(took) = duration {
+        line = line.child(text(format!("\u{00b7} {took}")).key("duration").font(tnum).color(p.faint));
     }
-    if !open && let Some(took) = &duration {
-        trigger = trigger.help(format!("{thought_word} \u{00b7} {took}")).help_above().help_anchor("thought");
-    }
-    // A row whose thoughts are all empty is neither expandable nor clickable (`hideDetails`).
-    let hold = format!("{key}/head");
-    let fold_row = row_key.map(str::to_owned).or_else(|| crate::disclosure::row_key(key)).unwrap_or_else(|| hold.clone());
-    // Collapse-only fallback for `sweeps_end`: skip walking reasoning text while shut or closing.
-    let hint = if open { thought_height_hint(parts) } else { 0.0 };
-    let trigger = if has_details {
-        let a = el().key("arrow").w(16.0).h(24.0).ml(6.0).width_leads().center().child(arrow(p, open));
-        trigger
-            .role("button")
-            .expanded(open)
-            .focus_default(p)
-            .hover_group_focus()
-            // The triangle fades in under the pointer or keyboard focus (`collapsible.css:26-29`).
-            .hover_motion(HOVER_FADE, HOVER_FADE)
-            .on_press(crate::disclosure::set_in_row::<S>(key.to_owned(), default_open, fold_row.clone(), hold.clone(), hint))
-            .child(a)
-    } else {
-        trigger.role("group")
-    };
-    // Square opaque `bg_base` bar behind the rounded trigger so lines and the nested rail
-    // scrolling beneath never peek through corners, and a collapsing body (`disclosure::reveal`
-    // under Rune's `Hold`) wipes cleanly under it.
-    let mut head = row().key("head").w_full().child(trigger);
-    if has_details {
-        head = head.fill(p.bg_base);
-    }
-    let mut head_anchor = None;
-    if open || closing {
-        let soft = rune::Shadow { y: 10.0, blur: 20.0, color: p.bg_base, ..Default::default() };
-        head = head.sticky_top(sticky).stuck_shadow(soft);
-        (head_anchor, head) = crate::recall::track_sticky_header(&hold, sticky, head);
-    }
-    let mut c = col().w_full().children(head_anchor).child(head);
-    if open || closing {
-        c = c.child(reasoning_body(s, p, key, default_open, fold_row, hold, hint, parts, stream_meta, closing, fade, 0.0));
-    }
-    c
-}
-
-/// Expanded reasoning Markdown hung from the interactive nested rail (`ThoughtRow`,
-/// `timeline-next/tools/thought.tsx:73-83`), shared by standalone/grouped `reasoning_at` and the
-/// unified live `Thinking` status lane in `timeline::tail`.
-///
-/// `top_offset` pulls the section up inside `body_slot` (for example `-3.0` under `TurnTail`'s
-/// 36 pt lane) so a closing `body_slot` (`h(0.0)`) contributes exact `0.0` layout height and
-/// never shortens the row while shutting.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn reasoning_body<S: TimelineHost>(
-    s: &S,
-    p: &Pal,
-    key: &str,
-    default_open: bool,
-    fold_row: String,
-    hold: String,
-    hint: f32,
-    parts: &[ThoughtPart],
-    stream_meta: &[ThoughtStreamMeta],
-    closing: bool,
-    fade: f32,
-    top_offset: f32,
-) -> El {
-    let animate = streaming_motion(s);
-    let md = |i: usize, part: &ThoughtPart| {
-        let style = markdown_style(p, p.muted, content_w() - 48.0).body_font(thought_font()).heading_font(1, THOUGHT).heading_font(2, THOUGHT).heading_font(3, THOUGHT).heading_font(4, THOUGHT);
-        // Finished thoughts skip per-paragraph word reveal; only a live streaming part fades
-        // in newly arriving tokens, while the whole expanded section fades in at once below.
-        let reveal = if animate && part.streaming { fade } else { 0.0 };
-        let meta = stream_meta.get(i).copied().unwrap_or_default();
-        let body_cow = part.body.as_cow();
-        let part_scope = format!("{fold_row}-{key}-{i}");
-        markdown_styled_wrap_scanned::<S, (&[Range<usize>], rune_kit::Highlight)>(
-            p,
-            body_cow.as_ref(),
-            reveal,
-            part.streaming,
-            animate,
-            style,
-            Vec::new(),
-            Vec::new(),
-            None,
-            || None,
-            &[],
-            None,
-            None,
-            CodeWrap::scoped(&part_scope),
-            meta.hints,
-            meta.stream_key,
-        )
-    };
-    // One thought is its words; several stand a paragraph apart, an empty one left out unless
-    // the model is writing it (`thought.tsx:73-83`).
-    let body = match parts {
-        [one] => col().key("thought").w_full().child(md(0, one)),
-        _ => col().key("thought").w_full().gap(THOUGHT_RUN_GAP).children(
-            parts.iter().enumerate().filter(|(_, part)| part.streaming || !part.body.is_blank()).map(|(i, part)| col().key(format!("part-{i}")).w_full().child(md(i, part))),
-        ),
-    };
-    // The whole expanded thought fades in as one section while its height folds open on the
-    // fold's spring (`disclosure::set`, 0.20 s): a 0.12 s fade lands under the height's edge
-    // rather than trailing it (#1858).
-    let fade_in = rune::Transition::asymmetric(rune::Transition::opacity(), rune::Transition::none())
-        .springs(rune::SpringPair::new(rune::Spring::new(0.12, 0.0), rune::Spring::NONE));
-    let section = nested_collapsible(p, NESTED_GAP, body, crate::disclosure::collapse_in_row::<S>(key.to_owned(), default_open, fold_row, hold, hint));
-    let section = if top_offset != 0.0 {
-        section.mt(top_offset)
-    } else {
-        // Keep the open thought's bottom overhang trim inside `body_slot` so the row's external
-        // bottom overhang stays constant `TRIGGER_INSET` across Open, Shutting, and Shut.
-        section.pb((TRIGGER_INSET - crate::timeline::rhythm::prose_insets().1).max(0.0))
-    };
-    // Opening fades the whole section in as it folds open; shutting skips the fade, so nothing
-    // replays it. The section keeps one wrapper open and closing alike: only its height
-    // drops on the press frame (its words stay painted under the row's clip), never its
-    // place in the tree, which would remount it mid-shut.
-    let section = if closing { section } else { section.transition(fade_in).enter_in_instant() };
-    crate::disclosure::body_slot(section, closing)
+    col().w_full().key(key.to_owned()).child(line)
 }
 
 /// `copied` are the copy buttons showing their ticks (`copied::current`), for code blocks' own.

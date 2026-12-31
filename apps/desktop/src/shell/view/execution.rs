@@ -28,10 +28,13 @@ mod turn;
 mod stage_parse;
 mod stage_view;
 mod overlay;
+mod snippets;
+mod timeline;
 pub(super) use turn::*;
 pub(super) use stage_parse::*;
 pub(super) use stage_view::*;
 pub(super) use overlay::*;
+pub(super) use timeline::*;
 
 /// Height reserved below the 48 pt header while detailed Live activity is present.
 pub(super) const INSET: f32 = 104.0;
@@ -149,7 +152,9 @@ impl Visibility {
 #[derive(Default)]
 pub(crate) struct FollowState {
     pub last: Option<String>,
-    pub stage: Option<String>,
+    /// Bounded set of inline/history stage file loads already requested, so multiple open rows
+    /// do not alternate and re-read the same workspace document every frame.
+    pub stage: Vec<String>,
 }
 
 /// Per-window execution visibility preferences, isolated in kernel state slots.

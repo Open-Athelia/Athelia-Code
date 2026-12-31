@@ -10,7 +10,6 @@ use super::view::{ROW_MIN_H, TRIGGER_INSET, group};
 use super::{Calls, Step, call, script_change};
 use crate::TimelineHost;
 use crate::activity::{event_row, events, label as activity};
-use crate::detail::Category;
 use crate::palette::Pal;
 use crate::style::{ThoughtPart, ThoughtStreamMeta, reasoning_in_row};
 
@@ -111,35 +110,13 @@ pub(super) fn file_run_foot_is_flush<S1: AsRef<str>, S2: AsRef<str>>(
     }
 }
 
-/// Whether a thought run is expanded with non-empty text (and thus shows its body and pins its
-/// sticky header).
-fn thought_is_open<S: TimelineHost>(s: &S, steps: &[Step]) -> bool {
-    let Some(Step::Thought { msg, index, .. }) = steps.first() else { return false };
-    if !steps.iter().any(|st| matches!(st, Step::Thought { body, .. } if !body.is_blank())) {
-        return false;
-    }
-    // Shutting, it still holds its open padding until the fold lands, so nothing under it jumps
-    // 400 ms before it moves.
-    with_key(format_args!("r-{msg}-{index}"), |key| {
-        crate::disclosure::is_open(s, key, s.timeline_detail().expanded(Category::Thinking))
-            || crate::disclosure::is_shutting(s, key)
-    })
+/// Thought rows are status-only and never expand; private reasoning has no disclosure body.
+fn thought_is_open<S: TimelineHost>(_s: &S, _steps: &[Step]) -> bool {
+    false
 }
 
-/// Whether any run of thoughts in `steps` is expanded with non-empty text.
-pub(super) fn has_open_thought<S: TimelineHost>(s: &S, steps: &[Step]) -> bool {
-    let mut i = 0;
-    while i < steps.len() {
-        if matches!(steps[i], Step::Thought { .. }) {
-            let n = steps[i..].iter().take_while(|st| matches!(st, Step::Thought { .. })).count();
-            if thought_is_open(s, &steps[i..i + n]) {
-                return true;
-            }
-            i += n;
-        } else {
-            i += 1;
-        }
-    }
+/// No run of thoughts opens: its body is private reasoning and is never rendered.
+pub(super) fn has_open_thought<S: TimelineHost>(_s: &S, _steps: &[Step]) -> bool {
     false
 }
 
@@ -180,18 +157,20 @@ pub fn thoughts<S: TimelineHost>(s: &S, p: &Pal, steps: &[Step], live: bool, thi
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn thoughts_in_row<S: TimelineHost>(s: &S, p: &Pal, steps: &[Step], stream_meta: &[ThoughtStreamMeta], live: bool, thinking: bool, fade: f32, sticky: f32, row_key: Option<&str>) -> El {
-    let Some(Step::Thought { msg, index, body: first_body, took_ms: first_took, .. }) = steps.first() else { return col() };
+    let Some(Step::Thought { msg, index, body: first_body, took_ms: first_took, started: first_started }) = steps.first() else { return col() };
     let (single_part, many_parts);
-    let (thinking, took, parts): (bool, Option<i64>, &[ThoughtPart]) = if steps.len() == 1 {
+    let (thinking, took, parts, started): (bool, Option<i64>, &[ThoughtPart], i64) = if steps.len() == 1 {
         single_part = [ThoughtPart { body: first_body, streaming: live && first_took.is_none() }];
-        (thinking || (live && first_took.is_none()), *first_took, &single_part)
+        (thinking || (live && first_took.is_none()), *first_took, &single_part, *first_started)
     } else {
         let mut any_unfinished = false;
         let mut sum: Option<i64> = Some(0);
         let mut collected = Vec::with_capacity(steps.len());
+        let mut first_start = 0i64;
         for st in steps {
             match st {
-                Step::Thought { body, took_ms, .. } => {
+                Step::Thought { body, took_ms, started, .. } => {
+                    if first_start == 0 && *started > 0 { first_start = *started; }
                     if took_ms.is_none() {
                         any_unfinished = true;
                     }
@@ -204,14 +183,17 @@ pub(super) fn thoughts_in_row<S: TimelineHost>(s: &S, p: &Pal, steps: &[Step], s
             }
         }
         many_parts = collected;
-        (thinking || (live && any_unfinished), sum, &many_parts)
+        (thinking || (live && any_unfinished), sum, &many_parts, first_start)
     };
-    // What they took together, added up before it's rounded (`thought.tsx:24-31`); sub-second
-    // runs (`< 1000 ms`) omit a `"0s"` subtitle.
-    let secs = took.filter(|&ms| !thinking && ms >= 1000).map(|ms| (ms as f64 / 1000.0).round() as i64);
+    // Live Thinking shows real elapsed time from its recorded start; settled rows keep the
+    // measured total (sub-second settled runs omit a "0s" subtitle). No raw reasoning is read.
+    let secs = if thinking {
+        (started > 0).then(|| ((s.now_second_ms() - started).max(0)) / 1000)
+    } else {
+        took.filter(|&ms| ms >= 1000).map(|ms| (ms as f64 / 1000.0).round() as i64)
+    };
     with_key(format_args!("r-{msg}-{index}"), |key| {
-        let open = crate::disclosure::is_open(s, key, s.timeline_detail().expanded(Category::Thinking));
-        reasoning_in_row::<S>(s, p, key, row_key, parts, stream_meta, secs, thinking, open, fade, sticky).key(key)
+        reasoning_in_row::<S>(s, p, key, row_key, parts, stream_meta, secs, thinking, false, fade, sticky).key(key)
     })
 }
 

@@ -32,6 +32,7 @@ pub(super) fn diff_preview(patch: &str, max_lines: usize) -> Option<DiffPreview>
     let mut added = 0usize;
     let mut removed = 0usize;
     let mut has_change = false;
+    let mut mask = super::snippets::SecretMask::new();
     for raw in patch.lines() {
         let line = raw.trim_end_matches('\r');
         if line.starts_with("Index: ") || line.starts_with("diff --git ") {
@@ -90,8 +91,9 @@ pub(super) fn diff_preview(patch: &str, max_lines: usize) -> Option<DiffPreview>
         has_change |= kind != DiffKind::Context;
         // Keep memory and per-line clipping bounded for very large patches: only the first
         // `max_lines` lines are stored; totals continue over the real patch.
+        let cleaned = mask.clean(body, super::snippets::SNIPPET_LINE_CHARS);
         if lines.len() < max_lines {
-            lines.push((kind, number, clip_chars(&body.replace('\t', "    "), 140)));
+            lines.push((kind, number, cleaned));
         }
     }
     if !has_change {
@@ -144,6 +146,7 @@ pub(super) fn all_file_patches(tool: &ToolPart) -> String {
 pub(super) fn parse_read_output(text: &str) -> Option<FilePreview> {
     let mut lines: Vec<(u32, String)> = Vec::new();
     let mut header_end: Option<u32> = None;
+    let mut mask = super::snippets::SecretMask::new();
     for raw in text.lines() {
         let line = raw.trim_end_matches('\r');
         if line.starts_with("Read file ") {
@@ -163,7 +166,7 @@ pub(super) fn parse_read_output(text: &str) -> Option<FilePreview> {
         let (num_part, rest) = line.split_at(colon);
         if let Ok(n) = num_part.trim().parse::<u32>() {
             let content = rest.strip_prefix(": ").unwrap_or("");
-            lines.push((n, clip_chars(&content.replace('\t', "    "), 140)));
+            lines.push((n, mask.clean(content, super::snippets::SNIPPET_LINE_CHARS)));
         }
     }
     if lines.is_empty() {
@@ -280,6 +283,11 @@ pub(super) fn file_preview(
     if text.is_empty() {
         return FilePreview::Empty;
     }
+    // Never render a workspace document that contains a PEM private key block; report the honest
+    // unavailable preview state instead of risking partial key material.
+    if text.to_ascii_uppercase().contains("PRIVATE KEY") {
+        return FilePreview::Failed;
+    }
     // Bound the scan: never allocate a Vec of every line in a large file. Find the first
     // matching focus line and count lines in one pass, then materialize only the shown window.
     let mut total = 0usize;
@@ -313,9 +321,10 @@ pub(super) fn file_preview(
     let start_idx = start.saturating_sub(1).min(total.saturating_sub(1));
     let start_no = (start_idx + 1) as u32;
     let mut lines = Vec::with_capacity(max_lines.min(total - start_idx));
+    let mut mask = super::snippets::SecretMask::new();
     for (i, line) in text.lines().skip(start_idx).take(max_lines).enumerate() {
         let number = start_no + i as u32;
-        lines.push((number, clip_chars(&line.replace('\t', "    "), 140)));
+        lines.push((number, mask.clean(line, super::snippets::SNIPPET_LINE_CHARS)));
     }
     let end_no = lines.last().map(|(n, _)| *n).unwrap_or(start_no);
     FilePreview::Text {

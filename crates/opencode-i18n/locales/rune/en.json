@@ -721,6 +721,7 @@
   "rune.athelia.workspace.ready": "Workspace ready",
   "rune.athelia.strategy.default": "Default",
   "rune.athelia.strategy.default.desc": "Uses the provider's inherited reasoning setting.",
+  "rune.athelia.execution.checking_results": "Checking results",
   "rune.athelia.execution.completed": "Completed in {{duration}}",
   "rune.athelia.execution.completed_summary": "Completed",
   "rune.athelia.execution.earlier": "+{{count}} earlier",

@@ -32,7 +32,21 @@ pub(in crate::shell::view) fn overlay(s: &App, p: &Pal, session: &str) -> El {
         );
     };
     let reduced = session_view::TimelineHost::reduced_motion(s);
-    let elapsed = view.elapsed_ms.map(format_duration);
+    // While the model is thinking between tools, show elapsed time for that thinking phase;
+    // otherwise show the turn's real elapsed duration.
+    let elapsed_ms = if view.state == ExecState::Processing {
+        let since = view
+            .ops
+            .last()
+            .and_then(|op| op.end)
+            .or(view.turn_start);
+        since
+            .zip(view.live_now_ms)
+            .map(|(start, now)| (now - start).max(0))
+    } else {
+        view.elapsed_ms
+    };
+    let elapsed = elapsed_ms.map(format_duration);
     let meta = if view.state.active() {
         elapsed
     } else {

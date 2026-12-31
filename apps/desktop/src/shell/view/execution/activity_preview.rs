@@ -1,43 +1,46 @@
-//! User-driven work-activity preview for the real operations of the current turn.
+//! Live activity timeline step previews for the real operations of the current turn.
 //!
-//! Every row and preview is derived from the genuine transcript `ToolPart` records and real
-//! pending permission requests already used by the execution strip: shell commands show the
-//! actual command and output with real exit/failure/approval state, file changes show the actual
-//! diff or file content, and reads show the recorded content. No side panel is opened or closed
-//! automatically, no terminal popup steals focus, and no canned animation or placeholder content
-//! is shown. Pressing a row toggles its preview through one explicit state machine; the open row
-//! is bound to the displayed session and turn id, so navigation or a new turn never shows a
-//! stale detail. Motion is a short bounded scale on open/close and is disabled under reduced
-//! motion.
+//! Every row and snippet is derived from genuine transcript `ToolPart` records and real pending
+//! permission requests: shell commands show the redacted command/tail output with exit/failure/
+//! cancellation/approval state, file changes show the redacted diff or recorded content, and reads
+//! show the recorded content. Active work opens inline automatically when it has real content;
+//! completed rows collapse to compact labeled rows that can be individually pinned open. One
+//! explicit state machine tracks a manually pinned row or a dismissed auto-open row, bound to the
+//! displayed session and turn id so navigation or a new turn never inherits stale detail. Motion
+//! is a short bounded reveal/scale and is disabled under reduced motion.
 
 use opencode_i18n::t;
 use opencode_kernel::{Feature, KernelBuilder, Slot};
 use opencode_kit::model::ToolStatus;
 use opencode_ui::focus::FocusExt;
 use rune::machine::Effects;
-use rune::{El, Tx, col, icon, row, spacer, text};
+use rune::{El, Tx, col, icon, row, text};
 use rune_theme_opencode::icons as ic;
 
 use crate::{App, Route};
 use crate::palette::Pal;
 
 use super::{
-    Op, StageKind, TurnView, control_button, file_stage, format_duration, op_mark, op_stage_kind,
-    open_follow, shell_stage, stage_card, stage_chip, toggle_history, HISTORY_TITLE, META, OP_FONT,
+    Op, StageKind, TurnView, control_button, file_stage, op_stage_kind, open_follow, shell_stage,
+    stage_card, stage_chip, toggle_history, HISTORY_TITLE, META, OP_FONT,
 };
 use super::activity_share::{share_head_button, share_status};
 
 const ACTIVITY_MAX_H: f32 = 320.0;
 
-#[derive(Default)]
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Preview {
+    /// No manual override: active/failed steps with real content auto-open, others stay compact.
     #[default]
-    Closed,
-    Open { session: String, turn: String, key: String },
+    Auto,
+    /// A row the reader explicitly opened/pinned; stays open across in-turn updates.
+    Pinned { session: String, turn: String, key: String },
+    /// A default-open active/failed row the reader explicitly closed.
+    Dismissed { session: String, turn: String, key: String },
 }
 
 pub(super) enum Event {
-    Toggle { session: String, turn: String, key: String },
+    Toggle { session: String, turn: String, key: String, default_open: bool },
     /// The displayed session changed (or left a session page): a preview belongs to one session.
     SessionChanged { session: Option<String> },
 }
@@ -48,44 +51,63 @@ pub(super) enum Effect {
     Closed,
 }
 
-/// One pure transition function for the activity-preview open state. Toggling the open row closes
-/// it; toggling another row switches the preview; a session change invalidates a preview opened
-/// for another session. A preview is also bound to the displayed turn id, so a new turn never
-/// inherits a previous turn's open detail even when it reuses the same file key. Nothing closes
-/// the preview on a timer or on an in-turn tool update.
+fn matches_binding(state: &Preview, session: &str, turn: &str, key: &str) -> Option<bool> {
+    match state {
+        Preview::Pinned { session: s, turn: t, key: k } if s == session && t == turn && k == key => Some(true),
+        Preview::Dismissed { session: s, turn: t, key: k } if s == session && t == turn && k == key => Some(false),
+        _ => None,
+    }
+}
+
+/// One pure transition function for a step's pinned/dismissed override. `default_open` is whether
+/// that step would auto-open without an override; a toggle flips the currently visible state and
+/// records the minimal override. One override key is remembered at a time, bound to session and
+/// turn, so navigation or a new turn never inherits a stale preview. Nothing closes a pinned row
+/// on a timer or on an in-turn tool update; auto-open rows fold by their own default changing.
 pub(super) fn step(state: &mut Preview, event: Event) -> Effects<Effect> {
     match event {
-        Event::Toggle { session, turn, key } => {
-            let closing = match state {
-                Preview::Open { session: open_session, turn: open_turn, key: open_key } => {
-                    open_session.as_str() == session.as_str()
-                        && open_turn.as_str() == turn.as_str()
-                        && open_key.as_str() == key.as_str()
+        Event::Toggle { session, turn, key, default_open } => {
+            let current_open = matches_binding(state, &session, &turn, &key).unwrap_or(default_open);
+            let next = if current_open {
+                if default_open {
+                    Preview::Dismissed { session, turn, key }
+                } else {
+                    Preview::Auto
                 }
-                Preview::Closed => false,
-            };
-            if closing {
-                *state = Preview::Closed;
-                Effects::one(Effect::Closed)
+            } else if default_open {
+                Preview::Auto
             } else {
-                *state = Preview::Open { session, turn, key };
-                Effects::one(Effect::Opened)
-            }
+                Preview::Pinned { session, turn, key }
+            };
+            *state = next;
+            Effects::one(if current_open { Effect::Closed } else { Effect::Opened })
         }
         Event::SessionChanged { session } => {
-            let stale = matches!(
-                state,
-                Preview::Open { session: open_session, .. }
-                    if session.as_deref() != Some(open_session.as_str())
-            );
+            let session_stale = |open_session: &str| session.as_deref() != Some(open_session);
+            let stale = match state {
+                Preview::Pinned { session: open, .. } | Preview::Dismissed { session: open, .. } => {
+                    session_stale(open.as_str())
+                }
+                Preview::Auto => false,
+            };
             if stale {
-                *state = Preview::Closed;
+                *state = Preview::Auto;
                 Effects::one(Effect::Closed)
             } else {
                 Effects::none()
             }
         }
     }
+}
+
+/// Whether `key` currently shows its detail body, resolving manual pin/dismiss overrides against
+/// the step's default auto-open state. Reads the tracked slot so pinned rows repaint immediately.
+pub(super) fn is_open(s: &App, session: &str, turn: &str, key: &str, default_open: bool) -> bool {
+    let state = s.kernel.slots.try_get(&ACTIVITY_PREVIEW).map(|slot| slot.state.clone());
+    state
+        .as_ref()
+        .and_then(|state| matches_binding(state, session, turn, key))
+        .unwrap_or(default_open)
 }
 
 #[derive(Default)]
@@ -124,7 +146,8 @@ fn poll(s: &mut App) -> bool {
             .slots
             .try_untracked(&ACTIVITY_PREVIEW)
             .map(|slot| &slot.state),
-        Some(Preview::Open { session, .. }) if current != Some(session.as_str())
+        Some(Preview::Pinned { session, .. } | Preview::Dismissed { session, .. })
+            if current != Some(session.as_str())
     );
     if !stale {
         return false;
@@ -147,22 +170,15 @@ fn close_card(s: &mut App, tx: &mut Tx) {
     tx.focus("exec-history", false);
 }
 
-/// The open preview key only when it belongs to the displayed session and current turn.
-fn preview_open_key(s: &App, session: &str, turn: &str) -> Option<String> {
-    s.kernel
-        .slots
-        .try_get(&ACTIVITY_PREVIEW)
-        .and_then(|slot| match &slot.state {
-            Preview::Open { session: open_session, turn: open_turn, key }
-                if open_session.as_str() == session && open_turn.as_str() == turn =>
-            {
-                Some(key.clone())
-            }
-            _ => None,
-        })
-}
-
-fn toggle_preview(s: &mut App, tx: &mut Tx, session: &str, turn: &str, key: &str) {
+/// Toggle a step's pinned/auto-open override through the explicit state machine.
+pub(super) fn toggle_step(
+    s: &mut App,
+    tx: &mut Tx,
+    session: &str,
+    turn: &str,
+    key: &str,
+    default_open: bool,
+) {
     let reduced = session_view::TimelineHost::reduced_motion(s);
     let Some(slot) = s.kernel.slots.try_get_mut(&ACTIVITY_PREVIEW) else {
         return;
@@ -173,6 +189,7 @@ fn toggle_preview(s: &mut App, tx: &mut Tx, session: &str, turn: &str, key: &str
             session: session.to_owned(),
             turn: turn.to_owned(),
             key: key.to_owned(),
+            default_open,
         },
     );
     for effect in effects {
@@ -186,15 +203,21 @@ fn toggle_preview(s: &mut App, tx: &mut Tx, session: &str, turn: &str, key: &str
     }
 }
 
-fn activity_chip(p: &Pal, op: &Op, waiting: bool) -> Option<El> {
+pub(super) fn activity_chip(p: &Pal, op: &Op, waiting: bool) -> Option<El> {
     let summary = op.tool.payload.summary();
+    if op_cancelled(op) {
+        return Some(stage_chip(
+            p,
+            t!("ui.timeline.shell.stopped").to_owned(),
+            p.muted,
+        ));
+    }
     if summary.error().is_some() {
         return Some(stage_chip(p, t!("rune.athelia.execution.stage.failed").to_owned(), p.warning));
     }
     if op_stage_kind(&op.tool) == Some(StageKind::Shell) {
         let interrupted = summary.timeout
-            || summary.interrupted
-            || matches!(summary.meta_status(), Some("timeout" | "killed"));
+            || matches!(summary.meta_status(), Some("timeout"));
         let (label, color) = if interrupted {
             (t!("rune.athelia.execution.stage.failed").to_owned(), p.warning)
         } else {
@@ -228,55 +251,7 @@ fn activity_chip(p: &Pal, op: &Op, waiting: bool) -> Option<El> {
     }
 }
 
-/// The row mark stays consistent with the execution strip, including unknown/nonzero shell exits.
-fn activity_mark(p: &Pal, op: &Op, open: bool) -> El {
-    op_mark(p, op, open)
-}
-
-fn bounded_error(text: &str) -> String {
-    let mut out = String::new();
-    let mut lines = 0usize;
-    let mut count = 0usize;
-    let mut space = false;
-    for ch in text.chars() {
-        if ch == '\n' || ch == '\r' {
-            if lines >= 2 {
-                break;
-            }
-            if !out.is_empty() && !space {
-                out.push(' ');
-            }
-            lines += 1;
-            space = true;
-            continue;
-        }
-        if ch.is_control() {
-            continue;
-        }
-        if ch.is_whitespace() {
-            if space {
-                continue;
-            }
-            space = true;
-            if count >= 200 {
-                break;
-            }
-            out.push(' ');
-            count += 1;
-            continue;
-        }
-        space = false;
-        if count >= 200 {
-            out.push('.');
-            break;
-        }
-        out.push(ch);
-        count += 1;
-    }
-    out
-}
-
-fn plain_preview(op: &Op, p: &Pal, waiting: bool) -> El {
+pub(super) fn plain_preview(op: &Op, p: &Pal, waiting: bool) -> El {
     let summary = op.tool.payload.summary();
     let header = row()
         .key("stage-head")
@@ -298,23 +273,36 @@ fn plain_preview(op: &Op, p: &Pal, waiting: bool) -> El {
         .children(activity_chip(p, op, waiting));
     let mut body = col().key("stage-body").w_full().px(12.0).py(4.0).gap(2.0).shrink();
     if let Some(error) = summary.error() {
-        let bounded = bounded_error(error);
+        let bounded = super::snippets::bounded_error(error);
         if !bounded.is_empty() {
             body = body.child(text(bounded).font(META).color(p.warning).wrap().w_full());
         }
     } else if !waiting {
-        body = body.child(
-            text(t!("rune.athelia.execution.activity_no_detail"))
-                .font(META)
-                .color(p.muted)
-                .wrap()
-                .w_full(),
-        );
+        let lines = super::snippets::output_lines(op, 5, super::snippets::SNIPPET_LINE_CHARS);
+        if lines.is_empty() {
+            body = body.child(
+                text(t!("rune.athelia.execution.activity_no_detail"))
+                    .font(META)
+                    .color(p.muted)
+                    .wrap()
+                    .w_full(),
+            );
+        } else {
+            for (i, line) in lines.into_iter().enumerate() {
+                body = body.child(
+                    text(line)
+                        .key(format!("plain-out-{i}"))
+                        .font(STAGE_CODE)
+                        .color(p.text.alpha(0.88))
+                        .truncate(),
+                );
+            }
+        }
     }
     stage_card(op, p, header, body)
 }
 
-fn preview_detail(s: &App, p: &Pal, session: &str, op: &Op, waiting: bool) -> El {
+pub(super) fn preview_detail(s: &App, p: &Pal, session: &str, op: &Op, waiting: bool) -> El {
     match op_stage_kind(&op.tool) {
         Some(StageKind::Shell) => shell_stage(p, op, waiting),
         Some(kind @ (StageKind::Read | StageKind::Edit)) => {
@@ -324,15 +312,6 @@ fn preview_detail(s: &App, p: &Pal, session: &str, op: &Op, waiting: bool) -> El
     }
 }
 
-struct DisplayRow<'a> {
-    key: String,
-    op: &'a Op,
-}
-
-/// One visible row per real operation, coalescing repeated file operations on the same relative
-/// path (read then edit, repeated edits, duplicate file metadata) into the latest operation row.
-/// Stable keys keep keyboard focus on the same row across async status changes and keep an open
-/// file preview attached to the same path as it updates.
 /// A truthful bridge to work outside the bounded visible tail. The transcript still holds every
 /// real operation; this row states how many older operations are omitted and surfaces any older
 /// failure/active count, and its button reuses the existing message-navigation jump to the turn.
@@ -398,139 +377,11 @@ fn earlier_work_row(
     Some(line.child(jump))
 }
 
-fn display_rows(view: &TurnView) -> Vec<DisplayRow<'_>> {
-    let mut rows: Vec<DisplayRow<'_>> = Vec::new();
-    for op in &view.ops {
-        let file_key = match op_stage_kind(&op.tool) {
-            Some(StageKind::Read | StageKind::Edit) => op.follow.as_ref().map(|target| format!("file:{}", target.path)),
-            _ => None,
-        };
-        let key = file_key.unwrap_or_else(|| format!("tool:{}", op.tool.id));
-        if let Some(position) = rows.iter().position(|row| row.key == key) {
-            rows.remove(position);
-        }
-        rows.push(DisplayRow { key, op });
-    }
-    rows
-}
-
-/// The expanded work-activity card: real operation rows with status/exit/approval chips, and an
-/// inline preview toggled by the user for that operation. Rendering is source-driven only; it
-/// opens no shell or file panel and steals no focus.
+/// The expanded work-activity card: the live activity timeline with real steps, status/duration,
+/// auto-expanded active/failed detail, and individually pinned completed rows. Rendering is
+/// source-driven only; it opens no shell or file panel and steals no focus.
 pub(super) fn card(s: &App, p: &Pal, session: &str, view: &TurnView) -> El {
-    let open = preview_open_key(s, session, &view.turn_id);
-    let reduced = session_view::TimelineHost::reduced_motion(s);
-    let waiting = view.state == super::ExecState::Waiting;
-
-    let mut rows = col()
-        .key("exec-activity-rows")
-        .w_full()
-        .gap(1.0)
-        .child_exit(if reduced { rune::Transition::none() } else { rune::Transition::scale(0.985) });
-    let display = display_rows(view);
-    if display.is_empty() {
-        rows = rows.child(
-            text(t!("rune.athelia.execution.activity_none"))
-                .font(META)
-                .color(p.muted)
-                .px(6.0)
-                .py(4.0),
-        );
-    }
-    for item in display {
-        let op = item.op;
-        let key = item.key;
-        let is_open = open.as_deref() == Some(key.as_str());
-        let duration = op
-            .start
-            .zip(op.end)
-            .map(|(start, end)| end - start)
-            .filter(|ms| *ms >= 50)
-            .map(format_duration);
-        let help = if is_open {
-            t!("rune.athelia.execution.activity_hide_help", target = op.label.clone())
-        } else {
-            t!("rune.athelia.execution.activity_show_help", target = op.label.clone())
-        };
-        let sid = session.to_owned();
-        let turn = view.turn_id.clone();
-        let toggle_key = key.clone();
-        let mut row_el = row()
-            .key(format!("exec-activity-row-{key}"))
-            .w_full()
-            .h(30.0)
-            .px(4.0)
-            .gap(8.0)
-            .center_y()
-            .radius(5.0)
-            .role("button")
-            .label(op.label.clone())
-            .help(help)
-            .focusable(true)
-            .hover(p.hover)
-            .press(p.pressed)
-            .focus_inset(p)
-            .on_press(move |s: &mut App, tx: &mut Tx| toggle_preview(s, tx, &sid, &turn, &toggle_key));
-        row_el = row_el
-            .child(activity_mark(p, op, is_open))
-            .child(
-                text(op.label.clone())
-                    .font(OP_FONT)
-                    .color(p.text)
-                    .truncate()
-                    .grow(1.0)
-                    .shrink()
-                    .min_w(0.0),
-            )
-            .children(activity_chip(p, op, waiting))
-            .children(duration.map(|d| text(d).font(META).color(p.faint).shrink()))
-            .child(
-                icon(&ic::CHEVRON_DOWN, 12.0)
-                    .color(if is_open { p.icon } else { p.icon_faint })
-                    .icon_rotation(if is_open { 0.0 } else { -std::f32::consts::FRAC_PI_2 })
-                    .mirror_in_rtl()
-                    .shrink(),
-            );
-        rows = rows.child(row_el);
-        if is_open {
-            let mut block = col()
-                .key(format!("exec-activity-preview-{key}"))
-                .w_full()
-                .pt(4.0)
-                .pb(2.0)
-                .gap(4.0)
-                .transition(if reduced {
-                    rune::Transition::none()
-                } else {
-                    rune::Transition::scale(0.985)
-                });
-            if let Some(target) = &op.follow {
-                let sid = session.to_owned();
-                let target = target.clone();
-                block = block.child(
-                    row()
-                        .key("exec-activity-open-row")
-                        .w_full()
-                        .center_y()
-                        .gap(6.0)
-                        .child(spacer())
-                        .child(
-                            control_button(
-                                p,
-                                "exec-activity-open-file",
-                                &ic::OUTLINE_ARROW_UP_RIGHT,
-                                t!("rune.athelia.execution.activity_open_file").to_owned(),
-                                t!("rune.athelia.execution.activity_open_file_help", target = target.path.clone()),
-                                false,
-                            )
-                            .on_press(move |s: &mut App, tx: &mut Tx| open_follow(s, &sid, &target, tx)),
-                        ),
-                );
-            }
-            block = block.child(preview_detail(s, p, session, op, waiting));
-            rows = rows.child(block);
-        }
-    }
+    let rows = super::timeline::history_rows(s, p, session, view);
     let list = session_view::scroller::scroller("execution-activity-scroll").build::<App>(
         p,
         col().w_full().max_h(ACTIVITY_MAX_H).shrink().min_h(0.0),

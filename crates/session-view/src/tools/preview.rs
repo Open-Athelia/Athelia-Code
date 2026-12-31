@@ -593,7 +593,7 @@ fn redact_rest_of_line(out: &mut String, rest: &str) {
     }
 }
 
-fn redact_line(line: &str) -> String {
+pub fn redact_line(line: &str) -> String {
     // First pass: key/value credentials and bearer tokens.
     let mut out = String::with_capacity(line.len());
     let bytes = line.as_bytes();

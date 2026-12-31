@@ -44,6 +44,10 @@ pub(super) struct TurnView {
     pub(super) omitted_failed: usize,
     pub(super) omitted_active: usize,
     pub(super) elapsed_ms: Option<i64>,
+    /// Start of the current turn (user message timestamp) for the Thinking status step.
+    pub(super) turn_start: Option<i64>,
+    /// Real clock sample captured with this projection while the turn is active.
+    pub(super) live_now_ms: Option<i64>,
     pub(super) check: Option<super::check_summary::CheckSummary>,
 }
 
@@ -51,26 +55,10 @@ pub(super) struct TurnView {
 const MAX_TURN_OPS: usize = 64;
 
 pub(super) fn shorten(text: &str, max_chars: usize) -> String {
-    let line = text.lines().next().unwrap_or("").trim();
-    if line.is_empty() {
-        return String::new();
-    }
-    if line.chars().count() <= max_chars {
-        return line.to_owned();
-    }
-    let mut out: String = line.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    // Redact before clipping so an inline token/credential can never leak through a step label.
+    super::snippets::shorten_label(text, max_chars)
 }
 
-pub(super) fn clip_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
 
 pub(super) fn status_key(status: &ToolStatus) -> &'static str {
     match status {
@@ -90,24 +78,45 @@ pub(super) fn op_stage_kind(tool: &ToolPart) -> Option<StageKind> {
     }
 }
 
+pub(super) fn shell_cancelled(summary: &opencode_kit::model::ToolSummary) -> bool {
+    if summary.interrupted || matches!(summary.meta_status(), Some("killed" | "cancelled")) {
+        return true;
+    }
+    summary.error().is_some_and(|err| {
+        let lower = err.to_ascii_lowercase();
+        err == "Command cancelled" || lower.contains("cancelled") || lower.contains("interrupted")
+    })
+}
+
+/// Whether a shell call ended in failure (nonzero exit, timeout, error, but not cancellation).
+pub(super) fn shell_failed(summary: &opencode_kit::model::ToolSummary) -> bool {
+    summary.timeout
+        || summary.exit().is_some_and(|code| code != 0)
+        || matches!(summary.meta_status(), Some("timeout"))
+        || summary.error().is_some()
+}
+
 pub(super) fn tool_operation(tool: &ToolPart, awaiting_approval: bool) -> String {
     let name = tool.name.as_str();
     let raw_title = tool.title();
     let target = if raw_title.trim().is_empty() {
-        shorten(name, 22)
+        shorten(name, 24)
     } else {
-        shorten(&raw_title, 22)
+        shorten(&raw_title, 24)
     };
-    let active = !matches!(tool.status, ToolStatus::Completed | ToolStatus::Error);
+    let pending = tool.status == ToolStatus::Pending;
+    let active = matches!(tool.status, ToolStatus::Pending | ToolStatus::Running);
     match name {
         "read" => {
-            if active {
+            if pending {
+                t!("rune.athelia.execution.stage.loading", target = target)
+            } else if active {
                 t!("rune.athelia.execution.proposed_read", target = target)
             } else {
                 t!("rune.athelia.execution.read", target = target)
             }
         }
-        "grep" | "glob" => {
+        "list" | "grep" | "glob" => {
             if active {
                 t!("rune.athelia.execution.searching", target = target)
             } else {
@@ -118,17 +127,17 @@ pub(super) fn tool_operation(tool: &ToolPart, awaiting_approval: bool) -> String
             match tool.status {
                 ToolStatus::Completed => t!("rune.athelia.execution.edited", target = target),
                 ToolStatus::Error => t!("rune.athelia.execution.edit_failed", target = target),
+                _ if awaiting_approval => t!("rune.athelia.execution.awaiting_approval", target = target),
+                ToolStatus::Running => format!("{} \u{00b7} {}", t!("rune.athelia.execution.stage.editing"), target),
                 _ => t!("rune.athelia.execution.proposed_edit", target = target),
             }
         }
         "shell" | "bash" => {
             let summary = tool.payload.summary();
-            let failed = tool.status == ToolStatus::Error
-                || summary.timeout
-                || summary.interrupted
-                || summary.exit().is_some_and(|code| code != 0)
-                || matches!(summary.meta_status(), Some("timeout" | "killed"))
-                || summary.error().is_some();
+            if shell_cancelled(summary) {
+                return t!("ui.timeline.shell.stopped").to_owned();
+            }
+            let failed = tool.status == ToolStatus::Error || shell_failed(summary);
             match tool.status {
                 ToolStatus::Completed if !failed => {
                     t!("rune.athelia.execution.ran", target = target)
@@ -328,16 +337,17 @@ pub(super) fn build_turn(s: &App, session: &str) -> Option<TurnView> {
     let title = match state {
         ExecState::Waiting => t!("rune.athelia.execution.waiting").to_owned(),
         ExecState::Executing => t!("rune.athelia.execution.executing").to_owned(),
-        ExecState::Processing => t!("rune.athelia.execution.processing").to_owned(),
+        ExecState::Processing => t!("ui.sessionTurn.status.thinking").to_owned(),
         ExecState::Failed => t!("rune.athelia.execution.failed").to_owned(),
         ExecState::Completed => {
             let duration = turn_start.zip(turn_end).map(|(s, e)| (e - s).max(0));
             match duration {
-                Some(ms) if ms >= 100 => t!(
-                    "rune.athelia.execution.completed",
-                    duration = format_duration(ms)
+                Some(ms) if ms >= 100 => format!(
+                    "{} \u{00b7} {}",
+                    t!("rune.athelia.execution.stage.done"),
+                    format_duration(ms)
                 ),
-                _ => t!("rune.athelia.execution.completed_summary").to_owned(),
+                _ => t!("rune.athelia.execution.stage.done").to_owned(),
             }
         }
         ExecState::Idle => t!("rune.athelia.execution.live").to_owned(),
@@ -367,24 +377,18 @@ pub(super) fn build_turn(s: &App, session: &str) -> Option<TurnView> {
         omitted_failed,
         omitted_active,
         elapsed_ms,
+        turn_start,
+        live_now_ms: live_now,
         check,
     })
 }
 
 /// Lightweight memo inputs for the inline live stage. It mirrors `build_turn`'s state and
-/// `stage_op` selection without cloning tool records or computing check summaries,
-/// so the timeline region stamp does not rebuild the full turn projection on every frame.
+/// Lightweight memo inputs for the inline live activity timeline. Hashes tool identities,
+/// statuses, metadata and output lengths without cloning tool records or computing check summaries.
 pub(super) struct StageMemo {
     pub(super) state_tag: u8,
     pub(super) selected: Option<u64>,
-}
-
-struct StageCandidate<'a> {
-    total_idx: usize,
-    kind: Option<StageKind>,
-    status: &'static str,
-    tool_id: &'a str,
-    tool: &'a ToolPart,
 }
 
 pub(super) fn stage_memo(s: &App, session: &str) -> Option<StageMemo> {
@@ -407,8 +411,7 @@ pub(super) fn stage_memo(s: &App, session: &str) -> Option<StageMemo> {
     let mut last_open = false;
     let mut last_error = false;
     let mut turn_end: Option<i64> = None;
-    let mut last_pending: Option<StageCandidate<'_>> = None;
-    let mut last_completed: Option<StageCandidate<'_>> = None;
+    let mut sig = DefaultHasher::new();
     for msg in &t.messages[start + 1..] {
         let Message::Assistant(a) = msg else { continue };
         let completed = a.completed.get();
@@ -419,21 +422,19 @@ pub(super) fn stage_memo(s: &App, session: &str) -> Option<StageMemo> {
         last_error = a.has_error();
         for part in a.parts.iter() {
             let Part::Tool(tool) = part else { continue };
-            let candidate = StageCandidate {
-                total_idx: total_ops,
-                kind: op_stage_kind(tool),
-                status: status_key(&tool.status),
-                tool_id: tool.id.as_ref(),
-                tool: &**tool,
-            };
             total_ops = total_ops.saturating_add(1);
             has_running |= tool.status == ToolStatus::Running;
             last_is_pending = tool.status == ToolStatus::Pending;
-            if matches!(tool.status, ToolStatus::Pending | ToolStatus::Running) {
-                last_pending = Some(candidate);
-            } else if tool.status == ToolStatus::Completed && candidate.kind.is_some() {
-                last_completed = Some(candidate);
-            }
+            let payload = tool.payload.summary();
+            (
+                total_ops,
+                tool.id.as_ref(),
+                tool.name.as_str(),
+                status_key(&tool.status),
+                payload.metadata_hash,
+                tool.payload.output_len(&tool.status),
+            )
+                .hash(&mut sig);
         }
     }
     let busy = s.session_busy(session) || s.session_executing(session);
@@ -450,31 +451,7 @@ pub(super) fn stage_memo(s: &App, session: &str) -> Option<StageMemo> {
         state,
         ExecState::Processing | ExecState::Executing | ExecState::Waiting
     );
-    let offset = total_ops.saturating_sub(MAX_TURN_OPS);
-    let selected = if active {
-        match last_pending.filter(|c| c.total_idx >= offset) {
-            Some(candidate) => match candidate.kind {
-                Some(StageKind::Read) | None => None,
-                Some(_) => Some(candidate),
-            },
-            None => last_completed.filter(|c| c.total_idx >= offset),
-        }
-    } else {
-        None
-    };
-    let selected = selected.and_then(|candidate| {
-        let idx = candidate.total_idx.checked_sub(offset)?;
-        let mut h = DefaultHasher::new();
-        (
-            idx,
-            candidate.tool_id,
-            candidate.status,
-            candidate.tool.payload.summary().metadata_hash,
-            candidate.kind,
-        )
-            .hash(&mut h);
-        Some(h.finish())
-    });
+    let selected = active.then(|| sig.finish());
     let state_tag = match state {
         ExecState::Idle => 0u8,
         ExecState::Processing => 1,
@@ -497,22 +474,27 @@ pub(super) fn format_duration(ms: i64) -> String {
     }
 }
 
-fn shell_failure(tool: &ToolPart) -> bool {
-    let summary = tool.payload.summary();
-    summary.timeout
-        || summary.interrupted
-        || summary.exit().is_some_and(|code| code != 0)
-        || matches!(summary.meta_status(), Some("timeout" | "killed"))
-        || summary.error().is_some()
+pub(super) fn op_cancelled(op: &Op) -> bool {
+    op_stage_kind(&op.tool) == Some(StageKind::Shell) && shell_cancelled(op.tool.payload.summary())
 }
 
-fn op_failed(op: &Op) -> bool {
+fn shell_failure(tool: &ToolPart) -> bool {
+    shell_failed(tool.payload.summary())
+}
+
+pub(super) fn op_failed(op: &Op) -> bool {
+    if op_cancelled(op) {
+        return false;
+    }
     matches!(op.status, ToolStatus::Error)
         || op.tool.payload.summary().error().is_some()
         || (op_stage_kind(&op.tool) == Some(StageKind::Shell) && shell_failure(&op.tool))
 }
 
 pub(super) fn op_mark(p: &Pal, op: &Op, active: bool) -> El {
+    if op_cancelled(op) {
+        return icon(&ic::CLOSE, 11.0).color(p.muted).shrink();
+    }
     if op_failed(op) {
         return icon(&ic::WARNING, 11.0).color(p.warning).shrink();
     }
@@ -732,42 +714,6 @@ pub(super) fn latest_follow(view: &TurnView) -> Option<FollowTarget> {
         ToolStatus::Running | ToolStatus::Completed => op.follow.clone(),
         _ => None,
     })
-}
-
-/// The operation whose real artifact the live stage should show right now.
-///
-/// While an operation is active it drives the stage (edits and shell commands open at once; a
-/// read opens when its reading is done). Between operations the last completed stageable result
-/// stays visible while the turn is still running, and the stage closes as soon as the turn
-/// settles. No timers or fabricated dwell times are involved.
-pub(super) fn stage_op(view: &TurnView) -> Option<(usize, &Op, StageKind)> {
-    if !matches!(
-        view.state,
-        ExecState::Processing | ExecState::Executing | ExecState::Waiting
-    ) {
-        return None;
-    }
-    if let Some((idx, op)) = view
-        .ops
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, o)| matches!(o.status, ToolStatus::Pending | ToolStatus::Running))
-    {
-        let kind = op_stage_kind(&op.tool)?;
-        // A read's file preview opens once the reading is done; while it runs the stage closes.
-        if kind == StageKind::Read {
-            return None;
-        }
-        return Some((idx, op, kind));
-    }
-    let (idx, op) = view
-        .ops
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(_, o)| o.status == ToolStatus::Completed && op_stage_kind(&o.tool).is_some())?;
-    Some((idx, op, op_stage_kind(&op.tool)?))
 }
 
 
