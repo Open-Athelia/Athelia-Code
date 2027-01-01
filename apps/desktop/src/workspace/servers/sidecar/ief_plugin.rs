@@ -6,7 +6,8 @@
 //! plugin directory through `ConfigPluginSource.scan` and `PluginModule.load`
 //! (`server`/`index` entrypoint), so the directory must contain `server.js`.
 //!
-//! A separate optional IEF plugin (`optional/entry.js` + `context.js` + `freshness.js`) is deployed
+//! A separate optional IEF plugin (`optional/entry.js` + `context.js` + `freshness.js` + opt-in
+//! `reversible.js`) is deployed
 //! into its own app-owned directory only when the host spawn environment explicitly opts in with
 //! `ATHELIA_IEF_OPTIONAL_PLUGIN=1`, and only for a desktop-managed (non-reused) sidecar. It is
 //! appended as a separate plugin directory after the host plugin, so the host and native
@@ -53,13 +54,14 @@ const MAX_PLUGIN_BYTES: u64 = 512 * 1024;
 include!(concat!(env!("OUT_DIR"), "/ief_optional_discovery.rs"));
 
 const TRUST_GATE_JS: &str = include_str!("../../../../assets/ief/optional/trust-gate.js");
+const REVERSIBLE_JS: &str = include_str!("../../../../assets/ief/optional/reversible.js");
 const MEMORY_SERVER_JS: &str = include_str!("../../../../assets/ief/optional/memory-entry.js");
 const MEMORY_IMPL_JS: (&str, &str) = MEMORY_ENTRY;
 
 // Optional IEF plugin. `entry.js` is deployed as the directory's `server.js` entrypoint and imports
 // the sibling modules by their fixed relative names. All present assets are compiled into the
 // desktop binary; nothing is loaded from environment paths, config, or the workspace.
-const OPTIONAL_PLUGIN_JS: [(&str, &str); 6] = [
+const OPTIONAL_PLUGIN_JS: [(&str, &str); 7] = [
     (
         "server.js",
         include_str!("../../../../assets/ief/optional/entry.js"),
@@ -75,6 +77,7 @@ const OPTIONAL_PLUGIN_JS: [(&str, &str); 6] = [
     DISCOVERY_ENTRY,
     MEMORY_ENTRY,
     ("trust-gate.js", TRUST_GATE_JS),
+    ("reversible.js", REVERSIBLE_JS),
 ];
 const MEMORY_PLUGIN_JS: [(&str, &str); 3] = [
     ("server.js", MEMORY_SERVER_JS),
@@ -84,6 +87,8 @@ const MEMORY_PLUGIN_JS: [(&str, &str); 3] = [
 const OPTIONAL_PREFIX: &str = "athelia-ief-optional-";
 const MEMORY_PREFIX: &str = "athelia-ief-memory-";
 const OPTIONAL_OPT_IN_ENV: &str = "ATHELIA_IEF_OPTIONAL_PLUGIN";
+const REVERSIBLE_OPT_IN_ENV: &str = "ATHELIA_IEF_REVERSIBLE_CONTEXT";
+const REVERSIBLE_READY_ENV: &str = "ATHELIA_IEF_REVERSIBLE_CONTEXT_READY";
 const MEMORY_OPT_IN_ENV: &str = "ATHELIA_IEF_MEMORY_PLUGIN";
 const MEMORY_SCOPE_ENV: &str = "ATHELIA_IEF_MEMORY_ACCOUNT_SCOPE";
 const MEMORY_TRUSTED_ENV: &str = "ATHELIA_IEF_MEMORY_TRUSTED";
@@ -529,7 +534,7 @@ pub(crate) fn sync_memory_scope_snapshot(env: &BTreeMap<String, String>) {
     if !super::managed() || super::server_flags().0 {
         return;
     }
-    let scope = if memory_opt_in(env) {
+    let scope = if memory_opt_in(env) || reversible_opt_in(env) {
         memory_scope(env)
     } else {
         None
@@ -566,12 +571,18 @@ enum OptionalState {
     Unavailable,
 }
 
-fn optional_opt_in(env: &BTreeMap<String, String>) -> bool {
+fn env_flag(env: &BTreeMap<String, String>, name: &str) -> bool {
     env.iter().any(|(key, value)| {
-        (key == OPTIONAL_OPT_IN_ENV
-            || (cfg!(windows) && key.eq_ignore_ascii_case(OPTIONAL_OPT_IN_ENV)))
-            && value == "1"
+        (key == name || (cfg!(windows) && key.eq_ignore_ascii_case(name))) && value == "1"
     })
+}
+
+fn reversible_opt_in(env: &BTreeMap<String, String>) -> bool {
+    env_flag(env, REVERSIBLE_OPT_IN_ENV)
+}
+
+fn optional_opt_in(env: &BTreeMap<String, String>) -> bool {
+    env_flag(env, OPTIONAL_OPT_IN_ENV) || reversible_opt_in(env)
 }
 
 fn optional_state(env: &BTreeMap<String, String>) -> OptionalState {
@@ -641,7 +652,10 @@ pub(crate) fn apply(env: &mut BTreeMap<String, String>) -> Option<PathBuf> {
     // The memory trust marker is loader-owned; never inherit or preserve a stale value.
     env.retain(|key, _| {
         !(key == MEMORY_TRUSTED_ENV
-            || (cfg!(windows) && key.eq_ignore_ascii_case(MEMORY_TRUSTED_ENV)))
+            || key == REVERSIBLE_READY_ENV
+            || (cfg!(windows)
+                && (key.eq_ignore_ascii_case(MEMORY_TRUSTED_ENV)
+                    || key.eq_ignore_ascii_case(REVERSIBLE_READY_ENV))))
     });
     MEMORY_COMMAND_DEPLOYED.store(false, Ordering::Release);
     let optional = install_optional(optional_state(env));
@@ -662,7 +676,14 @@ pub(crate) fn apply(env: &mut BTreeMap<String, String>) -> Option<PathBuf> {
         OptionalState::Installed(optional_dir) => {
             // The host plugin is already applied and stays untouched. A failed
             // optional merge never modifies or removes existing plugin entries.
-            let _ = merge_plugin(env, &optional_dir);
+            // The reversible module stays disabled unless the optional directory
+            // merged, host opt-in is present, and the host-derived account scope exists.
+            if merge_plugin(env, &optional_dir)
+                && reversible_opt_in(env)
+                && memory_scope(env).is_some()
+            {
+                env.insert(REVERSIBLE_READY_ENV.to_owned(), "1".to_owned());
+            }
         }
         OptionalState::Disabled | OptionalState::Eligible | OptionalState::Unavailable => {}
     }

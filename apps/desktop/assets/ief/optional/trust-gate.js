@@ -14,6 +14,8 @@ export const TRUST_SNAPSHOT_SCHEMA = "athelia.ief.optional.trust.v1";
 export const MEMORY_SCOPE_SCHEMA = "athelia.ief.optional.memory-scope.v1";
 export const ACCOUNT_SCOPE_ENV = "ATHELIA_IEF_MEMORY_ACCOUNT_SCOPE";
 export const MEMORY_TRUSTED_ENV = "ATHELIA_IEF_MEMORY_TRUSTED";
+export const REVERSIBLE_READY_ENV = "ATHELIA_IEF_REVERSIBLE_CONTEXT_READY";
+export const REVERSIBLE_OPT_IN_ENV = "ATHELIA_IEF_REVERSIBLE_CONTEXT";
 export const GATE_PHASE = Object.freeze({
   WAITING: "waiting",
   ACTIVE: "active",
@@ -189,6 +191,11 @@ export function readMemoryAccountScope() {
 export function memoryLoaderMarked() {
   const env = globalThis.process && globalThis.process.env;
   return Boolean(env && env[MEMORY_TRUSTED_ENV] === "1");
+}
+
+export function reversibleLoaderMarked() {
+  const env = globalThis.process && globalThis.process.env;
+  return Boolean(env && env[REVERSIBLE_READY_ENV] === "1" && env[REVERSIBLE_OPT_IN_ENV] === "1");
 }
 
 function readPublishedMemoryScope() {

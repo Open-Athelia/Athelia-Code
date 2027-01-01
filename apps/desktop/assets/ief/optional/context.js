@@ -71,6 +71,10 @@ function isPlainObject(value) {
   return proto === Object.prototype || proto === null;
 }
 
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function isBoundedString(value, max = 128) {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
@@ -328,7 +332,7 @@ function parseBinding(binding, requestSessionID) {
 }
 
 function analyzeRequestMessages(request) {
-  if (!isPlainObject(request)) return { ok: false, reason: "request_invalid" };
+  if (!isRecord(request)) return { ok: false, reason: "request_invalid" };
   if (!isBoundedString(request.sessionID)) return { ok: false, reason: "session_id_missing" };
   if (!Array.isArray(request.messages)) return { ok: false, reason: "messages_missing" };
   if (request.messages.length === 0 || request.messages.length > LIMITS.maxMessages) {
@@ -338,7 +342,7 @@ function analyzeRequestMessages(request) {
   let partCount = 0;
   for (let index = 0; index < request.messages.length; index += 1) {
     const message = request.messages[index];
-    if (!isPlainObject(message) || !Array.isArray(message.content)) {
+    if (!isRecord(message) || !Array.isArray(message.content)) {
       return { ok: false, reason: "message_shape_invalid" };
     }
     if (typeof message.role !== "string") return { ok: false, reason: "message_role_invalid" };
@@ -351,7 +355,7 @@ function analyzeRequestMessages(request) {
     partCount += message.content.length;
     if (partCount > LIMITS.maxMessageParts) return { ok: false, reason: "part_count_unbounded" };
     for (const part of message.content) {
-      if (!isPlainObject(part)) return { ok: false, reason: "part_shape_invalid" };
+      if (!isRecord(part)) return { ok: false, reason: "part_shape_invalid" };
     }
   }
   if (latestUser < 0) return { ok: false, reason: "no_current_user" };
@@ -653,7 +657,7 @@ function observeContext(state, event) {
     let latestUser = -1;
     for (let index = 0; index < event.messages.length; index += 1) {
       const message = event.messages[index];
-      if (isPlainObject(message) && message.role === "user") latestUser = index;
+      if (isRecord(message) && message.role === "user") latestUser = index;
     }
     if (latestUser < 0) return;
     const seenText = new Map();
@@ -663,7 +667,7 @@ function observeContext(state, event) {
     let truncated = false;
     for (let messageIndex = latestUser + 1; messageIndex < event.messages.length; messageIndex += 1) {
       const message = event.messages[messageIndex];
-      if (!isPlainObject(message) || !Array.isArray(message.content)) continue;
+      if (!isRecord(message) || !Array.isArray(message.content)) continue;
       if (
         message.content.length > LIMITS.maxMessageParts ||
         scannedParts + message.content.length > LIMITS.maxMessageParts
@@ -686,7 +690,7 @@ function observeContext(state, event) {
         continue;
       }
       for (const part of message.content) {
-        if (!isPlainObject(part) || part.type !== "tool-result") continue;
+        if (!isRecord(part) || part.type !== "tool-result") continue;
         entry.toolResultParts += 1;
         if (
           !isBoundedString(part.id) ||

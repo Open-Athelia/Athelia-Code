@@ -21,6 +21,7 @@ import {
   GATE_PHASE,
   captureWorkspaceDirectory,
   createFactoryContext,
+  reversibleLoaderMarked,
   watchTrustChanges,
   workspaceIsTrusted,
 } from "./trust-gate.js";
@@ -258,6 +259,17 @@ async function loadMemoryFactory() {
   return module.createMemoryHooks;
 }
 
+async function loadReversibleFactory() {
+  if (!reversibleLoaderMarked()) return null;
+  const url = new URL("./reversible.js", import.meta.url);
+  if (!existsSync(url)) return null;
+  const module = await import("./reversible.js");
+  if (!module || typeof module.createReversibleHooks !== "function") {
+    throw new TypeError("reversible.js must export createReversibleHooks");
+  }
+  return module.createReversibleHooks;
+}
+
 function disposeRuntime(runtime) {
   if (!runtime) return;
   for (const cleanup of [...runtime.cleanups].reverse()) {
@@ -405,6 +417,8 @@ export default {
     if (discovery) factories.push({ label: "discovery.js", factory: discovery });
     const memory = await loadMemoryFactory();
     if (memory) factories.push({ label: "memory.js", factory: memory });
+    const reversible = await loadReversibleFactory();
+    if (reversible) factories.push({ label: "reversible.js", factory: reversible });
 
     const workspaceDirectory = captureWorkspaceDirectory(ctx);
     const factoryContext = createFactoryContext(ctx);
