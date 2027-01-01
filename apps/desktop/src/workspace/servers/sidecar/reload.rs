@@ -45,6 +45,17 @@ fn active_sessions(server: &Server) -> Result<bool, String> {
 /// different CLI version; returns `Busy` when any session is active so callers can retry at the
 /// next idle boundary.
 pub(crate) fn reload_provider() -> Result<ReloadOutcome, String> {
+    reload_provider_inner(None)
+}
+
+/// Enables reversible context only on an idle managed sidecar. Consent is published only after
+/// the final active-session check and account/integrity validation, so an active turn is never
+/// interrupted or changed mid-turn.
+pub(crate) fn reload_for_reversible_enable(attempt: u64) -> Result<ReloadOutcome, String> {
+    reload_provider_inner(Some(attempt))
+}
+
+fn reload_provider_inner(enable_attempt: Option<u64>) -> Result<ReloadOutcome, String> {
     if !provider_injection_supported() {
         return Err("managed_service_unavailable".to_owned());
     }
@@ -55,6 +66,14 @@ pub(crate) fn reload_provider() -> Result<ReloadOutcome, String> {
     let Some(current_server) = current() else { return Err("local_service_unavailable".to_owned()) };
     if active_sessions(&current_server)? {
         return Ok(ReloadOutcome::Busy);
+    }
+    if enable_attempt.is_some() {
+        if !ief_plugin::reversible_account_available() {
+            return Err("reversible_account_required".to_owned());
+        }
+        if !ief_plugin::ensure_reversible_assets() {
+            return Err("reversible_integrity_unavailable".to_owned());
+        }
     }
     let (reuse, isolated) = server_flags();
     let scoped = !reuse;
@@ -119,12 +138,22 @@ pub(crate) fn reload_provider() -> Result<ReloadOutcome, String> {
         (inner.cancel.clone(), connects)
     };
     version_notice::clear_retry_notice();
+    // Publish fresh consent only after the old sidecar is stopped, so an already-loaded plugin can
+    // never become active inside an existing turn; the spawn reads the snapshot on a fresh child.
+    let publish_error = if stop_error.is_none() {
+        enable_attempt.and_then(|attempt| super::ief_reversible::allow_enable_attempt(attempt).err())
+    } else {
+        None
+    };
     for (attempt, mode) in connects {
         spawn_connect(attempt, mode, VersionPolicy::Standard, cancel.clone());
     }
     drop(stop_lock);
     if stop_error.is_some() {
         return Err("service_restart_failed".to_owned());
+    }
+    if let Some(error) = publish_error {
+        return Err(error);
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
     while std::time::Instant::now() < deadline {

@@ -19,6 +19,9 @@
 //     mutated after an exact in-memory restore check succeeds, and any uncertainty/error
 //     leaves the original request unchanged;
 //   - no raw prompt/result text is retained in diagnostics or emitted anywhere.
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import pathModule from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   OPTIONAL_CONTEXT_BINDING_SCHEMA,
@@ -44,6 +47,7 @@ export const REVERSIBLE_LIMITS = Object.freeze({
 
 const APPROVED_READ_ONLY_TOOLS = new Set(["read", "glob", "grep"]);
 const DESCRIPTOR_TOOLS = new Set(["read"]);
+const MAX_FRESH_READ_BYTES = 131072;
 const SAFE_REASON = /^[a-z0-9_]{1,64}$/;
 const states = new WeakMap();
 
@@ -172,6 +176,7 @@ function touchSession(state, sessionID) {
     sessionID,
     promptMessageID: null,
     descriptors: new Map(),
+    freshById: new Map(),
     pending: new Map(),
     seenCallIds: new Map(),
   };
@@ -194,6 +199,7 @@ function invalidateWorkspace(state, reason, session) {
   state.counters.invalidations += 1;
   for (const entry of state.sessions.values()) {
     entry.descriptors.clear();
+    entry.freshById.clear();
   }
   if (session && session.pending.size > 0) {
     // Pending reads from before the invalidation are no longer eligible; their
@@ -236,6 +242,7 @@ function onPrompt(state, event) {
     const session = touchSession(state, event.sessionID);
     session.promptMessageID = validString(event.messageID, 256) ? event.messageID : null;
     session.descriptors.clear();
+    session.freshById.clear();
     session.pending.clear();
   } catch {
     state.lastFallbackReason = "prompt_internal_error";
@@ -328,11 +335,66 @@ function onToolAfter(state, event) {
       error: false,
     });
     session.descriptors.set(identity.callId, descriptor);
+    session.freshById.set(identity.callId, Object.freeze({
+      path: pending.path,
+      sha256: createHash("sha256").update(event.result.output.content, "utf8").digest("hex"),
+    }));
     state.counters.descriptorsRecorded += 1;
   } catch {
     state.lastFallbackReason = "tool_after_internal_error";
   }
   return undefined;
+}
+
+function workspaceRelativeFile(root, rawPath) {
+  try {
+    const rootReal = realpathSync.native ? realpathSync.native(root) : realpathSync(root);
+    if (!statSync(rootReal).isDirectory()) return null;
+    const target = pathModule.isAbsolute(rawPath)
+      ? pathModule.resolve(rawPath)
+      : pathModule.resolve(rootReal, rawPath);
+    const real = realpathSync.native ? realpathSync.native(target) : realpathSync(target);
+    const rel = pathModule.relative(rootReal, real);
+    if (rel === "" || rel === ".." || rel.startsWith(".." + pathModule.sep) || pathModule.isAbsolute(rel)) {
+      return null;
+    }
+    const meta = statSync(real);
+    if (!meta.isFile() || meta.size > MAX_FRESH_READ_BYTES) return null;
+    return real;
+  } catch {
+    return null;
+  }
+}
+
+function observationsStillFresh(state, session) {
+  if (session.descriptors.size < 2) return true;
+  const identities = new Map();
+  for (const descriptor of session.descriptors.values()) {
+    identities.set(descriptor.identity, (identities.get(descriptor.identity) || 0) + 1);
+  }
+  let hasDuplicatePath = false;
+  for (const count of identities.values()) {
+    if (count > 1) {
+      hasDuplicatePath = true;
+      break;
+    }
+  }
+  if (!hasDuplicatePath) return true;
+  if (session.freshById.size !== session.descriptors.size) return false;
+  for (const [callId] of session.descriptors) {
+    const fresh = session.freshById.get(callId);
+    if (!fresh) return false;
+    const file = workspaceRelativeFile(state.workspace.directory, fresh.path);
+    if (!file) return false;
+    try {
+      const current = readFileSync(file);
+      const digest = createHash("sha256").update(current).digest("hex");
+      if (digest !== fresh.sha256) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 function latestRealUserId(messages) {
@@ -395,6 +457,11 @@ function onContext(state, event) {
     if (!session) return fallback("no_session_binding");
     const built = buildBinding(state, session, event);
     if (!built.ok) return fallback(built.reason);
+    if (!observationsStillFresh(state, session)) {
+      session.descriptors.clear();
+      session.freshById.clear();
+      return fallback("external_or_freshness_uncertain");
+    }
     const prep = prepareReversibleContext(event, built.binding);
     if (!prep || prep.changed !== true || !prep.savings || prep.savings.positive !== true) {
       return fallback(prep && prep.reason ? prep.reason : "not_changed");
@@ -443,8 +510,8 @@ function diagnostics(state) {
     accountBound: true,
     workspaceBound: true,
     sessionIsolated: true,
-    freshnessValidation: "host_tool_events_and_workspace_revision",
-    externalFileChanges: "unknown_not_detected",
+    freshnessValidation: "host_tool_events_workspace_revision_and_file_content_recheck",
+    externalFileChanges: "preserved_on_content_mismatch_or_uncertainty",
     limits: REVERSIBLE_LIMITS,
     counters: Object.freeze({
       prompts: counters.prompts,

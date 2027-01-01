@@ -16,6 +16,7 @@
 mod cli;
 mod host_context_plugin;
 pub(crate) mod ief_plugin;
+pub(crate) mod ief_reversible;
 mod ief_snapshot;
 mod probe;
 mod process;

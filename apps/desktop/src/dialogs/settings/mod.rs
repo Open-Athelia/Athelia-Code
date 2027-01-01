@@ -335,7 +335,14 @@ impl SettingsHost for App {
         let mut sections = crate::plugin_host::settings_pages(self, p, page_id);
         if page_id == "general" {
             #[cfg(not(target_arch = "wasm32"))]
-            sections.push(crate::account::section(self, p));
+            {
+                sections.push(crate::account::section(self, p));
+                if let Some(section) =
+                    crate::servers::sidecar::ief_reversible::settings_section(self, p)
+                {
+                    sections.push(section);
+                }
+            }
             updater_fallback::maybe_push(self, p, &mut sections);
         }
         sections

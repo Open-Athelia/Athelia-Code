@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 
 pub(crate) use super::ief_snapshot::publish_trust_snapshot;
 use super::ief_snapshot::{
-    ensure_real_dir, publish_memory_scope_snapshot, real_dir, valid_memory_scope,
+    ensure_real_dir, publish_memory_scope_snapshot, real_dir, reversible_consent_enabled, valid_memory_scope,
 };
 
 // Static build-time composition: both app-owned assets are concatenated into the
@@ -530,11 +530,15 @@ fn install_memory(state: MemoryState) -> MemoryState {
 /// Publishes the current host-derived account scope snapshot (or clears it) for a managed sidecar.
 /// Inherited values were already stripped from the spawn environment; only the account module's
 /// host-derived scope in `env` can be published.
+fn reversible_activation_requested() -> bool {
+    super::ief_reversible::persisted_enabled() && reversible_consent_enabled()
+}
+
 pub(crate) fn sync_memory_scope_snapshot(env: &BTreeMap<String, String>) {
     if !super::managed() || super::server_flags().0 {
         return;
     }
-    let scope = if memory_opt_in(env) || reversible_opt_in(env) {
+    let scope = if memory_opt_in(env) || reversible_activation_requested() {
         memory_scope(env)
     } else {
         None
@@ -555,15 +559,14 @@ pub(crate) fn refresh_memory_scope_snapshot() {
         return;
     }
     let mut probe = BTreeMap::new();
-    let scope = crate::account::inference::apply_sidecar_env(&mut probe)
-        .ok()
-        .and_then(|()| memory_scope(&probe));
+    let ok = crate::account::inference::apply_sidecar_env(&mut probe).is_ok();
+    let scope = ok.then(|| memory_scope(&probe)).flatten();
     let _ = publish_memory_scope_snapshot(scope.as_deref());
 }
 
-/// Explicit per-spawn state for the optional plugin. Stock host context cannot
-/// opt in by itself: only the managed-sidecar host environment can reach
-/// `Eligible`; deployment resolves it to `Installed` or `Unavailable`.
+/// Explicit per-spawn state for the optional plugin. Inherited env flags never opt in: only the
+/// persisted desktop setting, its host-published consent snapshot, and a host-derived account
+/// scope can reach `Eligible`; deployment resolves it to `Installed` or `Unavailable`.
 enum OptionalState {
     Disabled,
     Eligible,
@@ -571,25 +574,62 @@ enum OptionalState {
     Unavailable,
 }
 
-fn env_flag(env: &BTreeMap<String, String>, name: &str) -> bool {
-    env.iter().any(|(key, value)| {
-        (key == name || (cfg!(windows) && key.eq_ignore_ascii_case(name))) && value == "1"
-    })
-}
-
-fn reversible_opt_in(env: &BTreeMap<String, String>) -> bool {
-    env_flag(env, REVERSIBLE_OPT_IN_ENV)
-}
-
-fn optional_opt_in(env: &BTreeMap<String, String>) -> bool {
-    env_flag(env, OPTIONAL_OPT_IN_ENV) || reversible_opt_in(env)
-}
-
 fn optional_state(env: &BTreeMap<String, String>) -> OptionalState {
-    if !optional_opt_in(env) || !super::managed() || super::server_flags().0 {
+    if !super::managed()
+        || super::server_flags().0
+        || !reversible_activation_requested()
+        || memory_scope(env).is_none()
+    {
         return OptionalState::Disabled;
     }
     OptionalState::Eligible
+}
+
+/// Whether the exact bundled optional deployment is present and byte-pristine.
+pub(crate) fn ensure_reversible_assets() -> bool {
+    ensure_optional_installed().is_some()
+}
+
+/// Whether the signed-in host account currently yields an opaque account scope for a managed
+/// sidecar. Never returns or logs the scope; only its presence is used as a loader gate.
+pub(crate) fn reversible_account_available() -> bool {
+    let mut probe = BTreeMap::new();
+    crate::account::inference::apply_sidecar_env(&mut probe).is_ok() && memory_scope(&probe).is_some()
+}
+
+fn optional_dir_loaded(active_only: bool) -> bool {
+    let Some(dir) = optional_dir() else {
+        return false;
+    };
+    let Some(server) = super::current() else {
+        return false;
+    };
+    match server.list_plugins(None) {
+        Ok(opencode_kit::client::PluginEndpoint::Supported(plugins)) => plugins.iter().any(|plugin| {
+            plugin.id.as_deref() == Some("athelia.ief.optional")
+                && (!active_only || matches!(plugin.state, opencode_kit::model::PluginState::Active))
+                && matches!(
+                    &plugin.source,
+                    opencode_kit::model::PluginSource::Local { path } if same_directory(path, &dir)
+                )
+        }),
+        _ => false,
+    }
+}
+
+/// Whether the exact app-owned optional plugin currently loads in the live local sidecar.
+pub(crate) fn reversible_plugin_active() -> bool {
+    optional_dir_loaded(true) && ensure_reversible_assets()
+}
+
+/// Whether the optional plugin directory is still loaded in any state (cleanup pending).
+pub(crate) fn reversible_plugin_loaded() -> bool {
+    optional_dir_loaded(false)
+}
+
+/// Best-effort cleanup of the pristine optional deployment when no sidecar is live.
+pub(crate) fn cleanup_reversible_deployment() {
+    cleanup_optional(&BTreeMap::new());
 }
 
 /// Explicit one-shot transition: an eligible host opt-in resolves to `Installed` only when the
@@ -649,13 +689,18 @@ pub(super) fn merge_plugin(env: &mut BTreeMap<String, String>, dir: &Path) -> bo
 /// app-owned optional deployment is cleaned up. Returns the host plugin directory
 /// when the environment now names it.
 pub(crate) fn apply(env: &mut BTreeMap<String, String>) -> Option<PathBuf> {
-    // The memory trust marker is loader-owned; never inherit or preserve a stale value.
+    // Loader-owned opt-in/trust markers are never inherited or preserved from parent, saved or
+    // user config. Only this host merge can emit them after consent, account and integrity gates.
     env.retain(|key, _| {
-        !(key == MEMORY_TRUSTED_ENV
-            || key == REVERSIBLE_READY_ENV
-            || (cfg!(windows)
-                && (key.eq_ignore_ascii_case(MEMORY_TRUSTED_ENV)
-                    || key.eq_ignore_ascii_case(REVERSIBLE_READY_ENV))))
+        let loader_owned = [
+            MEMORY_TRUSTED_ENV,
+            OPTIONAL_OPT_IN_ENV,
+            REVERSIBLE_OPT_IN_ENV,
+            REVERSIBLE_READY_ENV,
+        ]
+        .iter()
+        .any(|name| key == *name || (cfg!(windows) && key.eq_ignore_ascii_case(name)));
+        !loader_owned
     });
     MEMORY_COMMAND_DEPLOYED.store(false, Ordering::Release);
     let optional = install_optional(optional_state(env));
@@ -674,14 +719,15 @@ pub(crate) fn apply(env: &mut BTreeMap<String, String>) -> Option<PathBuf> {
     }
     match optional {
         OptionalState::Installed(optional_dir) => {
-            // The host plugin is already applied and stays untouched. A failed
-            // optional merge never modifies or removes existing plugin entries.
-            // The reversible module stays disabled unless the optional directory
-            // merged, host opt-in is present, and the host-derived account scope exists.
+            // The host plugin is already applied and stays untouched. A failed optional merge
+            // never modifies or removes existing plugin entries. The reversible module stays
+            // disabled unless the optional directory merged, persisted desktop consent and its
+            // host snapshot are both active, and the host-derived account scope exists.
             if merge_plugin(env, &optional_dir)
-                && reversible_opt_in(env)
+                && reversible_activation_requested()
                 && memory_scope(env).is_some()
             {
+                env.insert(REVERSIBLE_OPT_IN_ENV.to_owned(), "1".to_owned());
                 env.insert(REVERSIBLE_READY_ENV.to_owned(), "1".to_owned());
             }
         }

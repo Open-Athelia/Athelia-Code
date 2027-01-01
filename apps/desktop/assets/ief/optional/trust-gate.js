@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 export const TRUST_SNAPSHOT_SCHEMA = "athelia.ief.optional.trust.v1";
 export const MEMORY_SCOPE_SCHEMA = "athelia.ief.optional.memory-scope.v1";
+export const REVERSIBLE_CONSENT_SCHEMA = "athelia.ief.optional.reversible-consent.v1";
 export const ACCOUNT_SCOPE_ENV = "ATHELIA_IEF_MEMORY_ACCOUNT_SCOPE";
 export const MEMORY_TRUSTED_ENV = "ATHELIA_IEF_MEMORY_TRUSTED";
 export const REVERSIBLE_READY_ENV = "ATHELIA_IEF_REVERSIBLE_CONTEXT_READY";
@@ -62,6 +63,7 @@ function lifecyclePaths() {
     return {
       trust: path.join(iefDir, "trust", "current.json"),
       scope: path.join(iefDir, "memory-scope", "current.json"),
+      consent: path.join(iefDir, "reversible", "current.json"),
     };
   } catch {
     return null;
@@ -71,6 +73,7 @@ function lifecyclePaths() {
 const LIFECYCLE_PATHS = lifecyclePaths();
 const TRUST_FILE = LIFECYCLE_PATHS ? LIFECYCLE_PATHS.trust : null;
 const SCOPE_FILE = LIFECYCLE_PATHS ? LIFECYCLE_PATHS.scope : null;
+const CONSENT_FILE = LIFECYCLE_PATHS ? LIFECYCLE_PATHS.consent : null;
 
 function validTrustPath(value) {
   return (
@@ -193,9 +196,33 @@ export function memoryLoaderMarked() {
   return Boolean(env && env[MEMORY_TRUSTED_ENV] === "1");
 }
 
+function readReversibleConsent() {
+  const value = readRegularJson(CONSENT_FILE, 4096);
+  if (!value) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== 3 || !keys.includes("schema") || !keys.includes("enabled") || !keys.includes("generation")) {
+    return null;
+  }
+  if (value.schema !== REVERSIBLE_CONSENT_SCHEMA) return null;
+  if (typeof value.enabled !== "boolean") return null;
+  if (typeof value.generation !== "string" || !/^[0-9a-fA-F]{1,64}$/.test(value.generation)) return null;
+  return value;
+}
+
+/** Host-published consent must remain true on every hook; false/missing/malformed revokes. */
+export function reversibleConsentEnabled() {
+  const consent = readReversibleConsent();
+  return Boolean(consent && consent.enabled === true);
+}
+
 export function reversibleLoaderMarked() {
   const env = globalThis.process && globalThis.process.env;
-  return Boolean(env && env[REVERSIBLE_READY_ENV] === "1" && env[REVERSIBLE_OPT_IN_ENV] === "1");
+  return Boolean(
+    env &&
+      env[REVERSIBLE_READY_ENV] === "1" &&
+      env[REVERSIBLE_OPT_IN_ENV] === "1" &&
+      reversibleConsentEnabled(),
+  );
 }
 
 function readPublishedMemoryScope() {

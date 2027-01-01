@@ -99,6 +99,9 @@ const HOST_OPENCODE_ENV: &[&str] = &[
     // memory trust marker is likewise never inherited; only a successful loader merge emits it.
     "ATHELIA_IEF_MEMORY_ACCOUNT_SCOPE",
     "ATHELIA_IEF_MEMORY_TRUSTED",
+    "ATHELIA_IEF_OPTIONAL_PLUGIN",
+    "ATHELIA_IEF_REVERSIBLE_CONTEXT",
+    "ATHELIA_IEF_REVERSIBLE_CONTEXT_READY",
 ];
 
 fn strip_host_opencode_env(env: &mut BTreeMap<String, String>) {

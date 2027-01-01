@@ -21,6 +21,8 @@ const TRUST_SNAPSHOT_SCHEMA: &str = "athelia.ief.optional.trust.v1";
 const TRUST_SNAPSHOT_DIR: &str = "trust";
 const MEMORY_SCOPE_SCHEMA: &str = "athelia.ief.optional.memory-scope.v1";
 const MEMORY_SCOPE_DIR: &str = "memory-scope";
+const REVERSIBLE_CONSENT_SCHEMA: &str = "athelia.ief.optional.reversible-consent.v1";
+const REVERSIBLE_CONSENT_DIR: &str = "reversible";
 const SNAPSHOT_FILE: &str = "current.json";
 const MAX_TRUSTED_ROOTS: usize = 512;
 const MAX_TRUST_PATH_BYTES: usize = 4096;
@@ -163,7 +165,7 @@ pub(crate) fn publish_trust_snapshot(trusted: &[String]) -> Result<(), String> {
 
 /// Unique change marker for each memory-scope publication so consumers fail closed even when a
 /// revocation and re-grant of the same account would otherwise produce the same deterministic scope.
-fn memory_scope_generation() -> String {
+fn snapshot_generation() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -179,9 +181,66 @@ pub(super) fn publish_memory_scope_snapshot(scope: Option<&str>) -> Result<(), S
     let body = serde_json::json!({
         "schema": MEMORY_SCOPE_SCHEMA,
         "scope": scope,
-        "generation": memory_scope_generation(),
+        "generation": snapshot_generation(),
     });
     let text = serde_json::to_string(&body)
         .map_err(|_| "memory scope snapshot serialization failed".to_owned())?;
     write_snapshot(MEMORY_SCOPE_DIR, &text)
+}
+
+fn valid_snapshot_generation(value: &str) -> bool {
+    (1..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Strict fresh read of the app-owned reversible-context consent snapshot. Missing, altered,
+/// linked or malformed state is always off.
+pub(super) fn reversible_consent_enabled() -> bool {
+    let Some(data) = crate::dirs::data() else {
+        return false;
+    };
+    let ief = data.join("ief");
+    let dir = ief.join(REVERSIBLE_CONSENT_DIR);
+    if !real_dir(&data) || !real_dir(&ief) || !real_dir(&dir) {
+        return false;
+    }
+    let target = dir.join(SNAPSHOT_FILE);
+    let Ok(meta) = fs::symlink_metadata(&target) else {
+        return false;
+    };
+    if !meta.is_file()
+        || net_trust::sidecar::is_reparse_or_symlink(&target)
+        || meta.len() == 0
+        || meta.len() > 4096
+    {
+        return false;
+    }
+    let Ok(bytes) = fs::read(&target) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    let Some(object) = value.as_object() else {
+        return false;
+    };
+    object.len() == 3
+        && object.get("schema").and_then(serde_json::Value::as_str) == Some(REVERSIBLE_CONSENT_SCHEMA)
+        && object.get("enabled").and_then(serde_json::Value::as_bool) == Some(true)
+        && object
+            .get("generation")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(valid_snapshot_generation)
+}
+
+/// Publishes the host-owned reversible-context consent state read by the loader and bundled
+/// optional plugin. A false state is explicit revocation; the plugin re-checks it on every hook.
+pub(super) fn publish_reversible_consent(enabled: bool) -> Result<(), String> {
+    let body = serde_json::json!({
+        "schema": REVERSIBLE_CONSENT_SCHEMA,
+        "enabled": enabled,
+        "generation": snapshot_generation(),
+    });
+    let text = serde_json::to_string(&body)
+        .map_err(|_| "reversible consent snapshot serialization failed".to_owned())?;
+    write_snapshot(REVERSIBLE_CONSENT_DIR, &text)
 }

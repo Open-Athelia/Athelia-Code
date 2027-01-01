@@ -260,6 +260,8 @@ pub fn build() -> Kernel<App> {
     b.with_feature(&crate::review::ReviewFeature);
     b.with_feature(&crate::session_menu::SessionMenuFeature);
     b.with_feature(&crate::session::ief::IefFeature);
+    #[cfg(not(target_arch = "wasm32"))]
+    b.with_feature(&crate::servers::sidecar::ief_reversible::IefReversibleFeature);
     b.with_feature(&crate::session::inbox::review_gate::ReviewGateFeature);
     #[cfg(not(target_arch = "wasm32"))]
     b.with_feature(&crate::session::local_activity_broker::LocalActivityBrokerFeature);
