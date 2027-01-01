@@ -32,8 +32,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 
-pub(crate) use super::ief_snapshot::publish_trust_snapshot;
-use super::ief_snapshot::{
+pub(crate) use super::snapshot::publish_trust_snapshot;
+use super::snapshot::{
     ensure_real_dir, publish_memory_scope_snapshot, real_dir, reversible_consent_enabled, valid_memory_scope,
 };
 
@@ -41,9 +41,9 @@ use super::ief_snapshot::{
 // one `server.js` entry. Nothing is loaded from environment, config or workspace
 // at runtime.
 const HOST_PLUGIN_JS: &str = concat!(
-    include_str!("../../../../assets/ief/athelia-ief-records.js"),
+    include_str!("../../../../../assets/ief/athelia-ief-records.js"),
     "\n",
-    include_str!("../../../../assets/ief/athelia-ief-host.js"),
+    include_str!("../../../../../assets/ief/athelia-ief-host.js"),
 );
 const HOST_ENTRY: &str = "server.js";
 const CONFIG_CONTENT: &str = "OPENCODE_CONFIG_CONTENT";
@@ -53,9 +53,9 @@ const MAX_PLUGIN_BYTES: u64 = 512 * 1024;
 // is empty when absent so the loader and entry stay usable with partial asset sets.
 include!(concat!(env!("OUT_DIR"), "/ief_optional_discovery.rs"));
 
-const TRUST_GATE_JS: &str = include_str!("../../../../assets/ief/optional/trust-gate.js");
-const REVERSIBLE_JS: &str = include_str!("../../../../assets/ief/optional/reversible.js");
-const MEMORY_SERVER_JS: &str = include_str!("../../../../assets/ief/optional/memory-entry.js");
+const TRUST_GATE_JS: &str = include_str!("../../../../../assets/ief/optional/trust-gate.js");
+const REVERSIBLE_JS: &str = include_str!("../../../../../assets/ief/optional/reversible.js");
+const MEMORY_SERVER_JS: &str = include_str!("../../../../../assets/ief/optional/memory-entry.js");
 const MEMORY_IMPL_JS: (&str, &str) = MEMORY_ENTRY;
 
 // Optional IEF plugin. `entry.js` is deployed as the directory's `server.js` entrypoint and imports
@@ -64,15 +64,15 @@ const MEMORY_IMPL_JS: (&str, &str) = MEMORY_ENTRY;
 const OPTIONAL_PLUGIN_JS: [(&str, &str); 7] = [
     (
         "server.js",
-        include_str!("../../../../assets/ief/optional/entry.js"),
+        include_str!("../../../../../assets/ief/optional/entry.js"),
     ),
     (
         "context.js",
-        include_str!("../../../../assets/ief/optional/context.js"),
+        include_str!("../../../../../assets/ief/optional/context.js"),
     ),
     (
         "freshness.js",
-        include_str!("../../../../assets/ief/optional/freshness.js"),
+        include_str!("../../../../../assets/ief/optional/freshness.js"),
     ),
     DISCOVERY_ENTRY,
     MEMORY_ENTRY,
@@ -340,21 +340,21 @@ fn remove_pristine_dir(dir: &Path, expected: &[(&str, &str)]) -> bool {
 }
 
 fn sidecar_is_live(env: &BTreeMap<String, String>) -> bool {
-    let (reuse, _) = super::server_flags();
+    let (reuse, _) = super::super::server_flags();
     if reuse {
         return true;
     }
-    let Some(file) = super::registration_file(false, Some(env)) else {
+    let Some(file) = super::super::registration_file(false, Some(env)) else {
         return true;
     };
-    super::probe::read_info(&file).is_some_and(|info| super::process::is_alive(info.pid))
+    super::super::probe::read_info(&file).is_some_and(|info| super::super::process::is_alive(info.pid))
 }
 
 /// Explicitly removes the pristine current optional deployment when disabled, but never while a
 /// managed sidecar is registered/live (concurrent sidecars may still be reading it), never another
 /// hashed version, and never altered, partial, extra or linked bytes.
 fn cleanup_optional(env: &BTreeMap<String, String>) {
-    if !super::managed() || sidecar_is_live(env) {
+    if !super::super::managed() || sidecar_is_live(env) {
         return;
     }
     let Some(dir) = optional_dir() else {
@@ -476,7 +476,7 @@ fn ensure_memory_installed(scope: &str) -> Option<PathBuf> {
 }
 
 fn cleanup_memory(env: &BTreeMap<String, String>) {
-    if MEMORY_IMPL_JS.0.is_empty() || !super::managed() || sidecar_is_live(env) {
+    if MEMORY_IMPL_JS.0.is_empty() || !super::super::managed() || sidecar_is_live(env) {
         return;
     }
     let Some(scope) = memory_scope(env) else {
@@ -505,7 +505,7 @@ enum MemoryState {
 }
 
 fn memory_state(env: &BTreeMap<String, String>) -> MemoryState {
-    if !memory_opt_in(env) || !super::managed() || super::server_flags().0 {
+    if !memory_opt_in(env) || !super::super::managed() || super::super::server_flags().0 {
         return MemoryState::Disabled;
     }
     let Some(scope) = memory_scope(env) else {
@@ -531,11 +531,11 @@ fn install_memory(state: MemoryState) -> MemoryState {
 /// Inherited values were already stripped from the spawn environment; only the account module's
 /// host-derived scope in `env` can be published.
 fn reversible_activation_requested() -> bool {
-    super::ief_reversible::persisted_enabled() && reversible_consent_enabled()
+    super::super::ief_reversible::persisted_enabled() && reversible_consent_enabled()
 }
 
 pub(crate) fn sync_memory_scope_snapshot(env: &BTreeMap<String, String>) {
-    if !super::managed() || super::server_flags().0 {
+    if !super::super::managed() || super::super::server_flags().0 {
         return;
     }
     let scope = if memory_opt_in(env) || reversible_activation_requested() {
@@ -555,7 +555,7 @@ pub(crate) fn clear_memory_scope_snapshot() {
 /// Refreshes the account scope snapshot at the start of a reload even while a session is active, so
 /// sign-out/account-switch/revocation immediately invalidates any already-loaded memory plugin.
 pub(crate) fn refresh_memory_scope_snapshot() {
-    if !super::managed() || super::server_flags().0 {
+    if !super::super::managed() || super::super::server_flags().0 {
         return;
     }
     let mut probe = BTreeMap::new();
@@ -575,8 +575,8 @@ enum OptionalState {
 }
 
 fn optional_state(env: &BTreeMap<String, String>) -> OptionalState {
-    if !super::managed()
-        || super::server_flags().0
+    if !super::super::managed()
+        || super::super::server_flags().0
         || !reversible_activation_requested()
         || memory_scope(env).is_none()
     {
@@ -601,7 +601,7 @@ fn optional_dir_loaded(active_only: bool) -> bool {
     let Some(dir) = optional_dir() else {
         return false;
     };
-    let Some(server) = super::current() else {
+    let Some(server) = super::super::current() else {
         return false;
     };
     match server.list_plugins(None) {
@@ -747,7 +747,7 @@ pub(crate) fn apply(env: &mut BTreeMap<String, String>) -> Option<PathBuf> {
     // App-owned host-context plugin is appended last (after the IEF host plugin registers its
     // context observer) so it adds one neutral host/model system part without changing IEF
     // observations, upstream prompt text, tools, user config, or standalone OpenCode.
-    let _ = super::host_context_plugin::apply(env);
+    let _ = super::super::host_context_plugin::apply(env);
     Some(dir)
 }
 

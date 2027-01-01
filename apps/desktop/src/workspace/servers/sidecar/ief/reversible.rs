@@ -17,7 +17,7 @@ use opencode_ui::widgets;
 use rune::{El, Tx, row};
 use rune_kit::ButtonVariant;
 
-use super::{ReloadOutcome, ief_plugin, reload};
+use super::super::{ReloadOutcome, ief_plugin, reload};
 
 use crate::App;
 
@@ -193,7 +193,7 @@ fn persist(enabled: bool) {
 }
 
 fn publish_consent(enabled: bool) -> Result<(), String> {
-    super::ief_snapshot::publish_reversible_consent(enabled)
+    super::super::ief_snapshot::publish_reversible_consent(enabled)
 }
 
 /// Immediate safety revocation. If the app-owned snapshot cannot be written, clearing the shared
@@ -210,8 +210,8 @@ fn initialize(machine: &mut Machine) {
     }
     machine.initialized = true;
     let desired = persisted_enabled();
-    let consent = super::ief_snapshot::reversible_consent_enabled();
-    if !desired || !super::provider_injection_supported() {
+    let consent = super::super::ief_snapshot::reversible_consent_enabled();
+    if !desired || !super::super::provider_injection_supported() {
         if consent {
             revoke_consent_now();
         }
@@ -418,7 +418,7 @@ fn enable_worker(attempt: u64) -> EnableResult {
     if !ief_plugin::ensure_reversible_assets() {
         return EnableResult::IntegrityUnavailable;
     }
-    if ief_plugin::reversible_plugin_active() && super::ief_snapshot::reversible_consent_enabled() {
+    if ief_plugin::reversible_plugin_active() && super::super::ief_snapshot::reversible_consent_enabled() {
         return EnableResult::Applied;
     }
     // `reload` requires the current attempt and publishes consent only after the final idle check.
@@ -461,7 +461,7 @@ fn active_verified() -> bool {
 }
 
 fn disable_worker() -> DisableResult {
-    if super::current().is_none() {
+    if super::super::current().is_none() {
         ief_plugin::cleanup_reversible_deployment();
         return if ief_plugin::reversible_plugin_loaded() {
             DisableResult::Failed
@@ -658,7 +658,7 @@ fn poll(s: &mut App, tx: &mut Tx) -> bool {
 
 /// Built-in Settings section for the reversible context extension.
 pub(crate) fn settings_section(_s: &App, p: &Pal) -> Option<El> {
-    if !super::provider_injection_supported() {
+    if !super::super::provider_injection_supported() {
         return None;
     }
     let view = {
