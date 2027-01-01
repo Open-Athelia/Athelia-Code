@@ -18,7 +18,7 @@ mod host_context_plugin;
 mod ief;
 pub(crate) use ief::plugin as ief_plugin;
 pub(crate) use ief::reversible as ief_reversible;
-use ief::snapshot as ief_snapshot;
+pub(crate) use ief::snapshot as ief_snapshot;
 mod probe;
 mod process;
 mod pty_handoff;

@@ -26,6 +26,7 @@ const SETTING_KEY: &str = "athelia.ief.reversible";
 const SETTING_SCHEMA: &str = "athelia.ief.reversible.setting.v1";
 const RETRY_ACTIVE: Duration = Duration::from_millis(1500);
 const RETRY_SERVICE: Duration = Duration::from_millis(2500);
+const RETRY_ACCOUNT: Duration = Duration::from_secs(10);
 const RETRY_CLEANUP: Duration = Duration::from_millis(3000);
 const RETRY_VERIFY: Duration = Duration::from_secs(8);
 const TOGGLE_KEY: &str = "ief-reversible-toggle";
@@ -49,6 +50,14 @@ enum EnableWait {
     Startup,
     ActiveTurns,
     Service,
+    Account,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EnableMode {
+    User,
+    Startup,
+    Verify,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,9 +82,11 @@ enum State {
     WaitingEnable {
         reason: EnableWait,
         retry_at: Instant,
+        mode: EnableMode,
     },
     Enabling {
         attempt: u64,
+        mode: EnableMode,
     },
     On {
         verify_at: Instant,
@@ -145,6 +156,7 @@ enum StatusKind {
     PendingStartup,
     PendingActiveTurns,
     PendingService,
+    PendingAccount,
     Applying,
     On,
     TurningOff,
@@ -219,7 +231,11 @@ fn initialize(machine: &mut Machine) {
     } else {
         // A persisted on is re-verified at startup; an already-active exact plugin avoids a
         // restart, while a missing/inactive deployment is applied at the next safe boundary.
-        machine.state = State::WaitingEnable { reason: EnableWait::Startup, retry_at: Instant::now() };
+        machine.state = State::WaitingEnable {
+            reason: EnableWait::Startup,
+            retry_at: Instant::now(),
+            mode: EnableMode::Startup,
+        };
     }
     bump(machine);
 }
@@ -244,6 +260,7 @@ fn view_for(state: State) -> StatusView {
                 EnableWait::Startup => StatusKind::PendingStartup,
                 EnableWait::ActiveTurns => StatusKind::PendingActiveTurns,
                 EnableWait::Service => StatusKind::PendingService,
+                EnableWait::Account => StatusKind::PendingAccount,
             },
             true,
             true,
@@ -284,6 +301,7 @@ fn status_message(kind: StatusKind) -> &'static str {
             "Pending. Applies after active turns finish; no active turn is interrupted."
         }
         StatusKind::PendingService => "Pending. Waiting for the local workspace service.",
+        StatusKind::PendingAccount => "Pending. Sign in to Athelia to apply this setting.",
         StatusKind::Applying => {
             "Applying. Safely restarting the local workspace and verifying the bundled plugin."
         }
@@ -313,9 +331,10 @@ fn status_label(kind: StatusKind) -> &'static str {
     match kind {
         StatusKind::Checking => "Checking",
         StatusKind::Off | StatusKind::CleanupActiveTurns | StatusKind::CleanupRetrying => "Off",
-        StatusKind::PendingStartup | StatusKind::PendingActiveTurns | StatusKind::PendingService => {
-            "Pending"
-        }
+        StatusKind::PendingStartup
+        | StatusKind::PendingActiveTurns
+        | StatusKind::PendingService
+        | StatusKind::PendingAccount => "Pending",
         StatusKind::Applying | StatusKind::TurningOff => "Applying",
         StatusKind::On => "On",
         StatusKind::FailedAccount | StatusKind::FailedIntegrity | StatusKind::FailedService => {
@@ -328,7 +347,7 @@ fn status_label(kind: StatusKind) -> &'static str {
 pub(crate) fn allow_enable_attempt(attempt: u64) -> Result<(), String> {
     let mut machine = lock_machine();
     match machine.state {
-        State::Enabling { attempt: current } if current == attempt => {
+        State::Enabling { attempt: current, .. } if current == attempt => {
             publish_consent(true).map_err(|_| "reversible_consent_publish_failed".to_owned())
         }
         _ => Err("reversible_cancelled".to_owned()),
@@ -341,7 +360,11 @@ fn request_enable() -> bool {
     let next = match machine.state {
         State::Off | State::EnableFailed { .. } | State::WaitingDisable { .. } => {
             persist(true);
-            State::WaitingEnable { reason: EnableWait::Startup, retry_at: Instant::now() }
+            State::WaitingEnable {
+                reason: EnableWait::Startup,
+                retry_at: Instant::now(),
+                mode: EnableMode::User,
+            }
         }
         State::Disabling { .. } | State::CancellingEnable { .. } | State::Checking => {
             return false;
@@ -367,7 +390,7 @@ fn request_disable() -> bool {
             persist(false);
             State::Off
         }
-        State::Enabling { attempt } | State::Verifying { attempt } => {
+        State::Enabling { attempt, .. } | State::Verifying { attempt } => {
             revoke_consent_now();
             persist(false);
             State::CancellingEnable { attempt }
@@ -424,7 +447,7 @@ fn enable_worker(attempt: u64) -> EnableResult {
     // `reload` requires the current attempt and publishes consent only after the final idle check.
     match reload::reload_for_reversible_enable(attempt) {
         Ok(ReloadOutcome::Applied) => {
-            if wait_until(active_verified, Duration::from_secs(12)) {
+            if wait_until(|| active_verified(), Duration::from_secs(12)) {
                 EnableResult::Applied
             } else {
                 EnableResult::Failed
@@ -482,49 +505,65 @@ fn disable_worker() -> DisableResult {
     }
 }
 
+fn retry_wait(reason: EnableWait, wait: Duration, mode: EnableMode) -> State {
+    State::WaitingEnable {
+        reason,
+        retry_at: Instant::now() + wait,
+        mode,
+    }
+}
+
+fn finish_enable_outcome(mode: EnableMode, result: EnableResult) -> State {
+    match result {
+        EnableResult::Applied => State::On { verify_at: Instant::now() + RETRY_VERIFY },
+        EnableResult::Busy => retry_wait(EnableWait::ActiveTurns, RETRY_ACTIVE, mode),
+        EnableResult::ServiceUnavailable => retry_wait(EnableWait::Service, RETRY_SERVICE, mode),
+        EnableResult::AccountRequired if mode == EnableMode::User => {
+            revoke_consent_now();
+            persist(false);
+            State::EnableFailed { reason: EnableFailure::Account }
+        }
+        EnableResult::AccountRequired => {
+            revoke_consent_now();
+            retry_wait(EnableWait::Account, RETRY_ACCOUNT, mode)
+        }
+        EnableResult::IntegrityUnavailable => {
+            revoke_consent_now();
+            persist(false);
+            State::EnableFailed { reason: EnableFailure::Integrity }
+        }
+        EnableResult::Failed if mode == EnableMode::User => {
+            revoke_consent_now();
+            persist(false);
+            State::WaitingDisable {
+                reason: DisableReason::AfterFailure,
+                retry_at: Instant::now() + RETRY_ACTIVE,
+                notice: Some(EnableFailure::Service),
+            }
+        }
+        EnableResult::Failed => {
+            revoke_consent_now();
+            retry_wait(EnableWait::Service, RETRY_SERVICE, mode)
+        }
+        EnableResult::Cancelled => {
+            revoke_consent_now();
+            persist(false);
+            State::Off
+        }
+    }
+}
+
 fn finish_enable(attempt: u64, result: EnableResult) {
     let mut machine = lock_machine();
     let state = machine.state;
-    let next = match (state, result) {
-        (
-            State::Enabling { attempt: current } | State::Verifying { attempt: current },
-            result,
-        ) if current == attempt => match result {
-            EnableResult::Applied => State::On { verify_at: Instant::now() + RETRY_VERIFY },
-            EnableResult::Busy => State::WaitingEnable {
-                reason: EnableWait::ActiveTurns,
-                retry_at: Instant::now() + RETRY_ACTIVE,
-            },
-            EnableResult::ServiceUnavailable => State::WaitingEnable {
-                reason: EnableWait::Service,
-                retry_at: Instant::now() + RETRY_SERVICE,
-            },
-            EnableResult::AccountRequired => {
-                revoke_consent_now();
-                persist(false);
-                State::EnableFailed { reason: EnableFailure::Account }
-            }
-            EnableResult::IntegrityUnavailable => {
-                revoke_consent_now();
-                persist(false);
-                State::EnableFailed { reason: EnableFailure::Integrity }
-            }
-            EnableResult::Failed => {
-                revoke_consent_now();
-                persist(false);
-                State::WaitingDisable {
-                    reason: DisableReason::AfterFailure,
-                    retry_at: Instant::now() + RETRY_ACTIVE,
-                    notice: Some(EnableFailure::Service),
-                }
-            }
-            EnableResult::Cancelled => {
-                revoke_consent_now();
-                persist(false);
-                State::Off
-            }
-        },
-        (State::CancellingEnable { attempt: current }, _) if current == attempt => {
+    let next = match state {
+        State::Enabling { attempt: current, mode } if current == attempt => {
+            finish_enable_outcome(mode, result)
+        }
+        State::Verifying { attempt: current } if current == attempt => {
+            finish_enable_outcome(EnableMode::Verify, result)
+        }
+        State::CancellingEnable { attempt: current } if current == attempt => {
             revoke_consent_now();
             persist(false);
             State::WaitingDisable {
@@ -533,7 +572,7 @@ fn finish_enable(attempt: u64, result: EnableResult) {
                 notice: None,
             }
         }
-        (state, _) => state,
+        state => state,
     };
     if next != state {
         machine.state = next;
@@ -603,10 +642,10 @@ fn advance(machine: &mut Machine, verify_on: bool) -> Option<Run> {
             bump(machine);
             Some(Run::Enable(attempt))
         }
-        State::WaitingEnable { retry_at, .. } if now >= retry_at => {
+        State::WaitingEnable { retry_at, mode, .. } if now >= retry_at => {
             let attempt = machine.next_attempt;
             machine.next_attempt = machine.next_attempt.wrapping_add(1);
-            machine.state = State::Enabling { attempt };
+            machine.state = State::Enabling { attempt, mode };
             bump(machine);
             Some(Run::Enable(attempt))
         }

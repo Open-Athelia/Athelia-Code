@@ -644,7 +644,7 @@ fn install_optional(state: OptionalState) -> OptionalState {
     }
 }
 
-pub(super) fn merge_plugin(env: &mut BTreeMap<String, String>, dir: &Path) -> bool {
+pub(crate) fn merge_plugin(env: &mut BTreeMap<String, String>, dir: &Path) -> bool {
     let target = dir.to_string_lossy().into_owned();
     let raw = env
         .get(CONFIG_CONTENT)

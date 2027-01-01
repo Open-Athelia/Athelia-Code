@@ -30,13 +30,13 @@ const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
 static MEMORY_SCOPE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// A real directory, never a symlink or Windows junction/reparse point.
-pub(super) fn real_dir(path: &Path) -> bool {
+pub(crate) fn real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .is_ok_and(|meta| meta.is_dir() && !net_trust::sidecar::is_reparse_or_symlink(path))
 }
 
 /// Creates one app-owned directory level and verifies it is a real directory.
-pub(super) fn ensure_real_dir(path: &Path) -> bool {
+pub(crate) fn ensure_real_dir(path: &Path) -> bool {
     match fs::symlink_metadata(path) {
         Ok(_) => real_dir(path),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => match fs::create_dir(path) {
@@ -49,7 +49,7 @@ pub(super) fn ensure_real_dir(path: &Path) -> bool {
 }
 
 /// Valid opaque account scope token accepted by `memory.js` (8-128 ASCII chars).
-pub(super) fn valid_memory_scope(value: &str) -> bool {
+pub(crate) fn valid_memory_scope(value: &str) -> bool {
     (8..=128).contains(&value.len())
         && value
             .bytes()
@@ -176,7 +176,7 @@ fn snapshot_generation() -> String {
 
 /// Publishes the host-derived account scope (or an explicit `null` clearing it) into the
 /// app-owned snapshot read by the memory plugin. Invalid tokens are treated as absent.
-pub(super) fn publish_memory_scope_snapshot(scope: Option<&str>) -> Result<(), String> {
+pub(crate) fn publish_memory_scope_snapshot(scope: Option<&str>) -> Result<(), String> {
     let scope = scope.filter(|value| valid_memory_scope(value));
     let body = serde_json::json!({
         "schema": MEMORY_SCOPE_SCHEMA,
@@ -194,7 +194,7 @@ fn valid_snapshot_generation(value: &str) -> bool {
 
 /// Strict fresh read of the app-owned reversible-context consent snapshot. Missing, altered,
 /// linked or malformed state is always off.
-pub(super) fn reversible_consent_enabled() -> bool {
+pub(crate) fn reversible_consent_enabled() -> bool {
     let Some(data) = crate::dirs::data() else {
         return false;
     };
@@ -234,7 +234,7 @@ pub(super) fn reversible_consent_enabled() -> bool {
 
 /// Publishes the host-owned reversible-context consent state read by the loader and bundled
 /// optional plugin. A false state is explicit revocation; the plugin re-checks it on every hook.
-pub(super) fn publish_reversible_consent(enabled: bool) -> Result<(), String> {
+pub(crate) fn publish_reversible_consent(enabled: bool) -> Result<(), String> {
     let body = serde_json::json!({
         "schema": REVERSIBLE_CONSENT_SCHEMA,
         "enabled": enabled,
