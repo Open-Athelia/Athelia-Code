@@ -104,7 +104,7 @@ jobs:
           $authMarkers = @{
             'apps/desktop/src/account/inference/mod.rs' = @('local_memory_command_allowed', 'if title.is_empty()')
             'apps/desktop/src/plugin_host/services/net/response.rs' = @('plugin_model_gate_block')
-            'apps/desktop/src/workspace/servers/sidecar/ief_plugin.rs' = @('memory_command_deployed')
+            'apps/desktop/src/workspace/servers/sidecar/ief/plugin.rs' = @('memory_command_deployed')
             'apps/desktop/src/session/inbox/send.rs' = @('local_memory_command_allowed')
           }
           foreach ($rel in $authMarkers.Keys) {
