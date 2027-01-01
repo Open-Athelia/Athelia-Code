@@ -8,8 +8,19 @@
 //! app-only isolation variables removed, so the OS default browser keeps its own profile and
 //! account choice. No profile, account, private/incognito, or user-data switches are ever added.
 
+#![allow(unsafe_code)]
+
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+#[cfg(target_os = "windows")]
+use windows::core::PCWSTR;
+#[cfg(target_os = "windows")]
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
+#[cfg(target_os = "windows")]
+use windows::Win32::UI::Shell::ShellExecuteW;
+#[cfg(target_os = "windows")]
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use super::folders;
 
@@ -54,12 +65,8 @@ fn same_dir(actual: &Path, expected: &Path) -> bool {
     normalized(actual).eq_ignore_ascii_case(&normalized(expected))
 }
 
-/// True when the app's own profile isolation redirected a folder a browser reads, or when the
-/// preview launcher's `RUNE_DIRS_ROOT` is present.
-fn profile_is_isolated() -> bool {
-    if std::env::var_os("RUNE_DIRS_ROOT").is_some() {
-        return true;
-    }
+/// True when the app's own profile isolation redirected a folder a browser reads.
+fn profile_folders_redirected() -> bool {
     let profile = folders::profile();
     let local = folders::local_app_data();
     let roaming = folders::roaming_app_data();
@@ -76,6 +83,12 @@ fn profile_is_isolated() -> bool {
         || redirected("APPDATA", roaming.as_deref())
         || redirected("TEMP", temp.as_deref())
         || redirected("TMP", temp.as_deref())
+}
+
+/// True when a browser child would inherit redirected profile folders or when the preview
+/// launcher's `RUNE_DIRS_ROOT` is present.
+fn profile_is_isolated() -> bool {
+    std::env::var_os("RUNE_DIRS_ROOT").is_some() || profile_folders_redirected()
 }
 
 fn regular_environment(command: &mut Command) -> Result<(), String> {
@@ -116,13 +129,20 @@ fn valid_scheme(url: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
 }
 
-/// Opens `url` through the Windows shell URL handler in the user's regular environment. The
-/// caller has already validated the URL against the external-open policy; this only guards
-/// malformed input and passes the URL as a single argument (no shell command line splitting).
-pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
-    if url.is_empty() || url.chars().any(char::is_control) || !valid_scheme(url) {
-        return Err("invalid external URL".to_owned());
+fn shell_execute_url(url: &str) -> Result<(), String> {
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: both strings are NUL-terminated UTF-16 buffers that outlive the call; the shell
+    // only reads them and returns a shell instance code.
+    let result = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    if (result.0 as usize) > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecuteW could not open the URL ({})", result.0 as usize))
     }
+}
+
+fn rundll32_url(url: &str) -> Result<(), String> {
     let rundll32 = folders::windows_directory()
         .map(|dir| dir.join("System32").join("rundll32.exe"))
         .filter(|path| path.is_file())
@@ -140,4 +160,33 @@ pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
         Ok(status) => Err(format!("could not open default browser ({status})")),
         Err(error) => Err(format!("could not open default browser: {error}")),
     }
+}
+
+/// Opens `url` in the user's default browser through the Windows shell's `open` verb. When the
+/// process only carries the preview launcher's `RUNE_DIRS_ROOT` (owner-live launch), profile
+/// folders are not redirected, so the canonical `ShellExecuteW` handoff can run directly with COM
+/// initialized on this thread and without waiting on a helper process. When profile folders are
+/// redirected for an isolated harness run, the legacy `url.dll,FileProtocolHandler` helper keeps
+/// its restored regular environment; `ShellExecuteW` would inherit redirected folders. The caller
+/// has already validated the URL against the external-open policy; this only guards malformed
+/// input.
+pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
+    if url.is_empty() || url.chars().any(char::is_control) || !valid_scheme(url) {
+        return Err("invalid external URL".to_owned());
+    }
+    if profile_folders_redirected() {
+        return rundll32_url(url);
+    }
+    // SAFETY: initializing COM on the calling thread is permitted from any thread; a failed or
+    // already-initialized result is handled without balancing with CoUninitialize unless we own it.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let uninitialize_com = com.is_ok();
+    let result = shell_execute_url(url).or_else(|shell_error| {
+        rundll32_url(url).map_err(|fallback_error| format!("{shell_error}; fallback failed: {fallback_error}"))
+    });
+    if uninitialize_com {
+        // SAFETY: balances the successful CoInitializeEx above on this same thread.
+        unsafe { CoUninitialize() };
+    }
+    result
 }
