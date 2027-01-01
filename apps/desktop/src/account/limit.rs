@@ -16,7 +16,6 @@ use opencode_kernel::{Feature, KernelBuilder, Slot};
 use rune::{El, LocalTime, Tx, col, icon, row, text};
 use rune_theme_opencode::icons as ic;
 use serde_json::Value;
-use session_view::composer::submit_surface;
 use session_view::turn_errors::{date_time, short_time};
 
 use crate::App;
@@ -93,7 +92,10 @@ pub(super) struct LimitNotice {
     pub(super) unit: Option<LimitUnit>,
     pub(super) used: Option<LimitAmount>,
     pub(super) limit: Option<LimitAmount>,
+    pub(super) remaining: Option<LimitAmount>,
     pub(super) resets_at_ms: Option<i64>,
+    pub(super) hard_cap: bool,
+    pub(super) balance: bool,
     pub(super) message: String,
     pub(super) upgrade_url: Option<String>,
 }
@@ -177,16 +179,25 @@ fn notice_from_profile(profile: &Profile, quota: &QuotaView, previous: Option<&L
     // `/api/device/limits` window used/limit values are credit units; only use them for token
     // refusals. Request/cost refusals retain previously parsed server values (if any) so a credit
     // count is never displayed as requests or USD.
-    let (used, limit) = if reason.as_deref() == Some("tokens") {
+    let (used, limit, remaining) = if reason.as_deref() == Some("tokens") {
         window
             .as_deref()
             .and_then(window_view_label)
             .and_then(|label| profile.windows.iter().find(|win| win.label == label))
-            .map(|win| (Some(LimitAmount::Integer(win.used)), Some(LimitAmount::Integer(win.limit))))
-            .unwrap_or((previous.and_then(|p| p.used.clone()), previous.and_then(|p| p.limit.clone())))
+            .map(|win| (Some(LimitAmount::Integer(win.used)), Some(LimitAmount::Integer(win.limit)), Some(LimitAmount::Integer(win.limit.saturating_sub(win.used)))))
+            .unwrap_or((
+                previous.and_then(|p| p.used.clone()),
+                previous.and_then(|p| p.limit.clone()),
+                previous.and_then(|p| p.remaining.clone()),
+            ))
     } else {
-        (previous.and_then(|p| p.used.clone()), previous.and_then(|p| p.limit.clone()))
+        (
+            previous.and_then(|p| p.used.clone()),
+            previous.and_then(|p| p.limit.clone()),
+            previous.and_then(|p| p.remaining.clone()),
+        )
     };
+    let hard_cap = reason.as_deref() != Some("tokens");
     let plan_group = Some(profile.plan_group.clone()).filter(|g| !g.is_empty());
     let fallback = match reason.as_deref() {
         Some("requests") => format!("Your {} plan has reached its monthly request limit.", profile.plan_name),
@@ -209,7 +220,10 @@ fn notice_from_profile(profile: &Profile, quota: &QuotaView, previous: Option<&L
         unit,
         used,
         limit,
+        remaining,
         resets_at_ms: quota.resets_at_ms,
+        hard_cap,
+        balance: false,
         message: previous.map(|p| p.message.clone()).filter(|m| !m.is_empty()).unwrap_or(fallback),
         upgrade_url: previous.and_then(|p| p.upgrade_url.clone()),
     }
@@ -244,6 +258,15 @@ fn merge_profile(previous: Option<&LimitNotice>, next: LimitNotice) -> LimitNoti
             }
             if merged.resets_at_ms.is_none() {
                 merged.resets_at_ms = next.resets_at_ms;
+            }
+            if merged.remaining.is_none() {
+                merged.remaining = next.remaining;
+            }
+            if next.hard_cap {
+                merged.hard_cap = true;
+            }
+            if next.balance {
+                merged.balance = true;
             }
             return merged;
         }
@@ -401,37 +424,31 @@ fn parse_notice(data: &Value) -> Option<LimitNotice> {
     let parsed: Value = serde_json::from_str(body).ok()?;
     let inner = parsed.get("error")?;
     let code = inner.get("code").and_then(Value::as_str)?;
+    // Only authoritative hard-cap / plan-limit refusals enter this limit state. Transient 429s
+    // (rate_limited, concurrency_limited, provider_priority_limited, upstream_rate_limited) and
+    // service/availability errors are left to the ordinary turn error/retry surface: they never
+    // show purchase actions or a hard-cap notice here.
     let kind = match code {
         "plan_limit" => LimitKind::PlanLimit,
-        "rate_limited" => LimitKind::RateLimited,
-        "concurrency_limited" => LimitKind::ConcurrencyLimited,
         "model_not_allowed_for_plan" => LimitKind::ModelNotAllowed,
         "upstream_budget_exhausted" => LimitKind::UpstreamBudget,
         _ => return None,
     };
     let status = err.get("status").and_then(Value::as_u64);
-    if matches!(kind, LimitKind::PlanLimit | LimitKind::RateLimited | LimitKind::ConcurrencyLimited) && status != Some(429) {
+    if kind == LimitKind::PlanLimit && status != Some(429) {
         return None;
     }
     if kind == LimitKind::ModelNotAllowed && status != Some(403) {
         return None;
     }
-    let created_ms = data.get("eventCreated").and_then(Value::as_i64).unwrap_or_else(http::now_ms);
-    let retry_ms = err
-        .get("retryAfterMs")
-        .and_then(Value::as_i64)
-        .or_else(|| inner.get("retryAfterMs").and_then(Value::as_i64))
-        .or_else(|| inner.get("retryAfter").and_then(Value::as_u64).map(|s| (s as i64).saturating_mul(1000)));
-    let resets_at_ms = inner
-        .get("resetsAt")
-        .and_then(Value::as_i64)
-        .or_else(|| matches!(kind, LimitKind::RateLimited | LimitKind::ConcurrencyLimited).then(|| created_ms.saturating_add(retry_ms.unwrap_or(0))));
+    let resets_at_ms = inner.get("resetsAt").and_then(Value::as_i64);
     let (plan_id, plan_name, plan_group) = parse_plan_field(inner);
     let window = inner.get("window").and_then(Value::as_str).filter(|w| valid_window(w)).map(str::to_owned);
     let reason = inner.get("reason").and_then(Value::as_str).and_then(|s| clean_text(s, 32));
     let unit = LimitUnit::parse(inner.get("unit").and_then(Value::as_str), reason.as_deref());
     let used = parse_amount(inner.get("used"), unit);
     let limit = parse_amount(inner.get("limit"), unit);
+    let remaining = parse_amount(inner.get("remaining").or_else(|| inner.get("available")), unit);
     let upgrade_url = parse_upgrade_url(inner);
     let message = inner
         .get("message")
@@ -444,7 +461,42 @@ fn parse_notice(data: &Value) -> Option<LimitNotice> {
             LimitKind::ModelNotAllowed => "This model is not available on your plan.".to_owned(),
             LimitKind::UpstreamBudget => "The Athelia gateway budget is exhausted for this period.".to_owned(),
         });
-    Some(LimitNotice { kind, plan_id, plan_name, plan_group, window, reason, unit, used, limit, resets_at_ms, message, upgrade_url })
+    let hard_cap = match inner.get("hardCap").and_then(Value::as_bool) {
+        Some(value) => value,
+        None => match kind {
+            LimitKind::PlanLimit => reason.as_deref() != Some("tokens"),
+            LimitKind::UpstreamBudget | LimitKind::ModelNotAllowed => true,
+            _ => false,
+        },
+    };
+    let balance = inner
+        .get("balanceExhausted")
+        .and_then(Value::as_bool)
+        .or_else(|| inner.get("balance").and_then(Value::as_bool))
+        .unwrap_or_else(|| {
+            kind == LimitKind::PlanLimit
+                && reason.as_deref() == Some("tokens")
+                && (inner.get("kind").and_then(Value::as_str).is_some_and(|k| matches!(k, "balance" | "balance_exhausted" | "credits"))
+                    || message.to_ascii_lowercase().contains("recharge balance")
+                    || message.to_ascii_lowercase().contains("balance is exhausted"))
+        });
+    Some(LimitNotice {
+        kind,
+        plan_id,
+        plan_name,
+        plan_group,
+        window,
+        reason,
+        unit,
+        used,
+        limit,
+        remaining,
+        resets_at_ms,
+        hard_cap,
+        balance,
+        message,
+        upgrade_url,
+    })
 }
 
 fn claim(handled: &mut HashSet<String>, key: String) -> bool {
@@ -665,7 +717,14 @@ fn reset_label(reset_at: Option<i64>, now_ms: i64) -> String {
     format!("Resets {when}")
 }
 
-fn small_button(p: &Pal, key: &str, label: &str, primary: bool, on_press: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ButtonTone {
+    DangerOutline,
+    Secondary,
+    Quiet,
+}
+
+fn limit_button(p: &Pal, key: &str, label: &str, tone: ButtonTone, on_press: impl Fn(&mut App, &mut Tx) + 'static) -> El {
     let label_owned = label.to_owned();
     let base = row()
         .key(key.to_owned())
@@ -675,87 +734,170 @@ fn small_button(p: &Pal, key: &str, label: &str, primary: bool, on_press: impl F
         .px(11.0)
         .center()
         .radius(6.0)
+        .focusable(true)
         .focus_inset(p)
         .on_press(on_press)
-        .child(text(label_owned).font(UI_MED.features("\"tnum\"")).color(if primary { p.q.submit_text } else { p.text }));
-    if primary {
-        submit_surface(base, p, true)
-    } else {
-        base.hover(p.hover).press(p.pressed).border(1.0, p.border_muted).fill(p.layer2)
+        .child(text(label_owned).font(UI_MED.features("\"tnum\"")).color(p.text));
+    match tone {
+        // Restrained red outline for the primary recovery action; the label keeps the high-contrast
+        // text colour so status never depends on colour alone.
+        ButtonTone::DangerOutline => base.border(1.0, p.danger).fill(p.danger.alpha(0.10)).hover(p.danger.alpha(0.16)).press(p.danger.alpha(0.22)),
+        ButtonTone::Secondary => base.border(1.0, p.border_muted).fill(p.layer2).hover(p.hover).press(p.pressed),
+        ButtonTone::Quiet => base.hover(p.hover).press(p.pressed),
     }
 }
 
-/// Limit panel/tray rendered in the composer dock area for active notices. Dismiss hides it to
-/// history while the blocking state remains active.
+fn credits_will_unlock(s: &App) -> (bool, bool) {
+    let Some(profile) = super::signed_in_profile(s) else { return (false, false) };
+    let recharge = profile.offers.recharge.available
+        && profile.offers.recharge.recommended.as_ref().is_some_and(|pack| pack.available);
+    let upgrade = profile.offers.upgrade.as_ref().is_some_and(|upgrade| upgrade.available);
+    (recharge, upgrade)
+}
+
+fn window_title_label(window: Option<&str>) -> &'static str {
+    match window {
+        Some("fiveHour") => "5-hour",
+        Some("daily") => "Daily",
+        Some("monthly") => "Monthly",
+        _ => "Plan",
+    }
+}
+
+fn notice_title(notice: &LimitNotice) -> String {
+    match notice.kind {
+        LimitKind::ModelNotAllowed => "Model not available on this plan".to_owned(),
+        LimitKind::RateLimited => "Rate limit reached - try again shortly".to_owned(),
+        LimitKind::ConcurrencyLimited => "Concurrent request limit reached".to_owned(),
+        LimitKind::UpstreamBudget => "Athelia usage budget reached".to_owned(),
+        LimitKind::PlanLimit if notice.hard_cap => match notice.reason.as_deref() {
+            Some("requests") => format!("{} request limit reached", window_title_label(notice.window.as_deref())),
+            Some("cost") => format!("{} usage allowance reached", window_title_label(notice.window.as_deref())),
+            Some("tokens") => format!("{} credit limit reached", window_title_label(notice.window.as_deref())),
+            _ => "Plan limit reached".to_owned(),
+        },
+        LimitKind::PlanLimit if notice.balance => "Balance exhausted".to_owned(),
+        LimitKind::PlanLimit => match notice.window.as_deref() {
+            Some(window) => format!("{} limit reached", window_title_label(Some(window))),
+            None => "Credit limit reached".to_owned(),
+        },
+    }
+}
+
+fn remaining_line(notice: &LimitNotice) -> Option<String> {
+    let remaining = notice.remaining.as_ref()?;
+    let suffix = match notice.unit {
+        Some(LimitUnit::Requests) => " requests",
+        Some(LimitUnit::Credits) => " credits",
+        Some(LimitUnit::Usd) | None => "",
+    };
+    Some(format!("Remaining: {}{suffix}", format_amount(remaining)))
+}
+
+/// Restrained red-outlined inline limit notice rendered in the composer dock. It preserves the
+/// draft and transcript, never animates/flashes, and offers only eligible recovery actions:
+/// Recharge (red outline, primary) when server offers say credits will unlock use, Upgrade plan
+/// (secondary) when a higher plan is available, and reset guidance instead for hard caps.
 pub(crate) fn tray(s: &App, p: &Pal) -> Option<El> {
     let slot = s.kernel.slots.try_untracked(&LIMIT)?;
     if slot.panel != Panel::Shown {
         return None;
     }
     let State::Active { notice } = &slot.state else { return None };
+    let title = notice_title(notice);
     let body = notice.message.clone();
-    let mut detail = Vec::new();
-    if let Some(window) = notice.window.as_deref() {
-        detail.push(window_label(window).to_owned());
-    }
-    if let Some(used_limit) = used_limit_line(notice) {
-        detail.push(used_limit);
-    }
-    if notice.kind.blocking() || notice.resets_at_ms.is_some() {
-        detail.push(reset_label(notice.resets_at_ms, s.now_minute_ms()));
-    }
-    let plan = notice
-        .plan_name
-        .clone()
-        .or_else(|| super::signed_in_profile(s).map(|pr| pr.plan_name))
-        .unwrap_or_else(|| "Athelia".to_owned());
-    let title = match notice.kind {
-        LimitKind::ModelNotAllowed => "Model not available on this plan".to_owned(),
-        LimitKind::RateLimited => "Athelia rate limit reached".to_owned(),
-        LimitKind::ConcurrencyLimited => "Athelia concurrent request limit reached".to_owned(),
-        LimitKind::UpstreamBudget => "Athelia usage budget reached".to_owned(),
-        LimitKind::PlanLimit => match notice.window.as_deref() {
-            Some(w) => format!("{plan} plan — {} limit reached", window_label(w)),
-            None => format!("{plan} plan limit reached"),
-        },
-    };
-    let billing_available = trusted_billing_url(s, Some(notice)).is_some();
-    let mut actions = row().key("athelia-limit-actions").gap(6.0).center_y().flex_wrap().justify_end();
-    if notice.kind != LimitKind::ModelNotAllowed {
-        actions = actions
-            .child(small_button(p, "athelia-limit-upgrade", "Upgrade / View plans", true, |s, tx| {
-                if !open_billing(s, tx) {
-                    crate::status_toast::say(s, "Plan changes unavailable", "No trusted Athelia plans/billing page is configured for this app.");
+    let now_ms = s.now_minute_ms();
+    let mut detail: Vec<String> = Vec::new();
+    let (mut recharge_ok, mut upgrade_ok) = (false, false);
+    match notice.kind {
+        LimitKind::PlanLimit if notice.hard_cap => {
+            detail.push("This is a hard plan limit; recharge credits or an upgrade do not lift it.".to_owned());
+            if let Some(at) = notice.resets_at_ms {
+                detail.push(reset_label(Some(at), now_ms));
+            } else {
+                detail.push("Wait for the limit window to reset before trying again.".to_owned());
+            }
+        }
+        LimitKind::PlanLimit => {
+            if let Some(window) = notice.window.as_deref() {
+                detail.push(window_label(window).to_owned());
+            }
+            if !notice.balance {
+                if let Some(used_limit) = used_limit_line(notice) {
+                    detail.push(used_limit);
                 }
-            }))
-            .child(small_button(p, "athelia-limit-manage", "Manage subscription", false, |s, tx| {
-                if !open_billing(s, tx) {
-                    crate::status_toast::say(s, "Subscription management unavailable", "No trusted Athelia billing page is configured for this app.");
-                }
-            }))
-            .child(small_button(p, "athelia-limit-refresh", "Refresh status", false, |s, tx| refresh_now(s, tx)));
+            }
+            if let Some(remaining) = remaining_line(notice) {
+                detail.push(remaining);
+            }
+            if let Some(at) = notice.resets_at_ms {
+                detail.push(reset_label(Some(at), now_ms));
+            }
+            let (recharge, upgrade) = credits_will_unlock(s);
+            recharge_ok = recharge;
+            upgrade_ok = upgrade;
+            if !recharge_ok && !upgrade_ok {
+                detail.push("No recharge or upgrade option is available for this limit right now.".to_owned());
+            }
+        }
+        LimitKind::UpstreamBudget => {
+            detail.push("This gateway budget cap cannot be lifted by recharge or an upgrade. Try again next month.".to_owned());
+            if let Some(at) = notice.resets_at_ms {
+                detail.push(reset_label(Some(at), now_ms));
+            }
+        }
+        LimitKind::ModelNotAllowed => {
+            detail.push("Switch to an Athelia model included in your plan.".to_owned());
+        }
+        LimitKind::RateLimited | LimitKind::ConcurrencyLimited => {
+            if let Some(at) = notice.resets_at_ms {
+                detail.push(reset_label(Some(at), now_ms));
+            }
+        }
     }
-    actions = actions.child(small_button(p, "athelia-limit-dismiss", "Dismiss", false, |s, tx| dismiss_panel(s, tx)));
-    if !billing_available {
-        detail.push("Plans/billing are unavailable in this app until an Athelia web address is configured.".to_owned());
+    let mut actions = row().key("athelia-limit-actions").gap(6.0).center_y().wrap().justify_end();
+    if recharge_ok {
+        actions = actions.child(limit_button(p, "athelia-limit-recharge", "Recharge", ButtonTone::DangerOutline, |s, tx| {
+            if !open_billing(s, tx) {
+                crate::status_toast::say(s, "Recharge unavailable", "No trusted Athelia billing page is configured for this app.");
+            }
+        }));
     }
-    let detail_text = detail.join(" · ");
+    if upgrade_ok {
+        actions = actions.child(limit_button(p, "athelia-limit-upgrade", "Upgrade plan", ButtonTone::Secondary, |s, tx| {
+            if !open_billing(s, tx) {
+                crate::status_toast::say(s, "Plan changes unavailable", "No trusted Athelia plans/billing page is configured for this app.");
+            }
+        }));
+    }
+    actions = actions
+        .child(limit_button(p, "athelia-limit-refresh", "Refresh status", ButtonTone::Quiet, |s, tx| refresh_now(s, tx)))
+        .child(limit_button(p, "athelia-limit-dismiss", "Dismiss", ButtonTone::Quiet, |s, tx| dismiss_panel(s, tx)));
+    let detail_text = detail.join(" \u{2014} ");
     let mut card = col()
         .key("athelia-limit-tray")
-        .role("status")
+        .role("alert")
+        .label(title.clone())
         .w_full()
         .max_w(dock_w())
         .padding(10.0)
         .gap(5.0)
         .radius(10.0)
-        .fill(p.layer1)
-        .border(1.0, p.warning.alpha(0.45))
-        .child(text(title).font(UI_MED).color(p.text).wrap().w_full())
-        .child(text(body).font(UI).color(p.muted).wrap().w_full());
+        .fill(p.danger.alpha(0.06))
+        .border(1.0, p.danger.alpha(0.75))
+        .child(
+            row()
+                .key("athelia-limit-head")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(icon(&ic::WARNING, 16.0).color(p.danger).shrink())
+                .child(text(title).font(UI_MED).color(p.text).wrap().grow(1.0)),
+        )
+        .child(text(body).font(UI).color(p.text).wrap().w_full());
     if !detail_text.is_empty() {
         card = card.child(text(detail_text).font(UI).color(p.muted).wrap().w_full());
     }
-    card = card.children(super::offer_view::tray_section(s, p));
     card = card.child(actions);
     Some(card)
 }
@@ -775,16 +917,17 @@ pub(crate) fn dismissed_banner(s: &App, p: &Pal) -> Option<El> {
         row()
             .key("athelia-limit-collapsed")
             .role("status")
+            .label("Limit reached - sending is paused")
             .w_full()
             .max_w(dock_w())
             .padding(8.0)
             .gap(8.0)
             .center_y()
             .radius(8.0)
-            .fill(p.layer1)
-            .border(1.0, p.warning.alpha(0.35))
-            .child(icon(&ic::WARNING, 15.0).color(p.warning))
-            .child(text("Athelia plan limit reached — sending is paused.").font(UI).color(p.muted).grow(1.0))
-            .child(small_button(p, "athelia-limit-show", "View limit", false, |s, tx| open_panel(s, tx))),
+            .fill(p.danger.alpha(0.06))
+            .border(1.0, p.danger.alpha(0.65))
+            .child(icon(&ic::WARNING, 15.0).color(p.danger))
+            .child(text("Limit reached - sending is paused.").font(UI).color(p.text).grow(1.0))
+            .child(limit_button(p, "athelia-limit-show", "View limit", ButtonTone::Secondary, |s, tx| open_panel(s, tx))),
     )
 }
