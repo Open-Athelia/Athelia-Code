@@ -13,10 +13,9 @@ use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::Pal;
 use opencode_ui::style::{UI, UI_MED, dock_w};
 use opencode_kernel::{Feature, KernelBuilder, Slot};
-use rune::{El, LocalTime, Tx, col, icon, row, text};
+use rune::{El, Tx, col, icon, row, text};
 use rune_theme_opencode::icons as ic;
 use serde_json::Value;
-use session_view::turn_errors::{date_time, short_time};
 
 use crate::App;
 
@@ -24,6 +23,7 @@ use super::http::{self, WebPage};
 use super::model::{Profile, QuotaView};
 
 mod parse;
+use parse::{is_trusted_notice_url, notice_title, remaining_line, reset_label, used_limit_line, window_label};
 use parse::parse_notice;
 
 const LIMIT_STORAGE: &str = "athelia.limit";
@@ -101,6 +101,9 @@ pub(super) struct LimitNotice {
     pub(super) balance: bool,
     pub(super) message: String,
     pub(super) upgrade_url: Option<String>,
+    pub(super) recharge_url: Option<String>,
+    pub(super) recharge_eligible: Option<bool>,
+    pub(super) upgrade_eligible: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,6 +232,9 @@ fn notice_from_profile(profile: &Profile, quota: &QuotaView, previous: Option<&L
         balance: false,
         message: previous.map(|p| p.message.clone()).filter(|m| !m.is_empty()).unwrap_or(fallback),
         upgrade_url: previous.and_then(|p| p.upgrade_url.clone()),
+        recharge_url: previous.and_then(|p| p.recharge_url.clone()),
+        recharge_eligible: previous.and_then(|p| p.recharge_eligible),
+        upgrade_eligible: previous.and_then(|p| p.upgrade_eligible),
     }
 }
 
@@ -238,6 +244,9 @@ fn merge_profile(previous: Option<&LimitNotice>, next: LimitNotice) -> LimitNoti
             || prev.used.is_some()
             || prev.limit.is_some()
             || prev.upgrade_url.is_some()
+            || prev.recharge_url.is_some()
+            || prev.recharge_eligible.is_some()
+            || prev.upgrade_eligible.is_some()
             || prev.message != next.message
         {
             let mut merged = prev.clone();
@@ -452,21 +461,25 @@ pub(super) fn open_billing(s: &mut App, tx: &mut Tx) -> bool {
     }
 }
 
-fn format_amount(amount: &LimitAmount) -> String {
-    match amount {
-        LimitAmount::Integer(value) => value.to_string(),
-        LimitAmount::Usd(value) => format!("${value}"),
-    }
-}
-
-fn used_limit_line(notice: &LimitNotice) -> Option<String> {
-    let (used, limit) = (notice.used.as_ref()?, notice.limit.as_ref()?);
-    let suffix = match notice.unit {
-        Some(LimitUnit::Requests) => " requests",
-        Some(LimitUnit::Credits) => " credits",
-        Some(LimitUnit::Usd) | None => "",
+fn open_notice_action(s: &mut App, tx: &mut Tx, recharge: bool) -> bool {
+    let notice = active_notice(s);
+    let target = if recharge {
+        notice.as_ref().and_then(|n| n.recharge_url.clone())
+    } else {
+        notice.as_ref().and_then(|n| n.upgrade_url.clone())
     };
-    Some(format!("{} / {} used{suffix}", format_amount(used), format_amount(limit)))
+    let url = target
+        .filter(|url| is_trusted_notice_url(url))
+        .or_else(|| trusted_billing_url(s, notice.as_ref()));
+    let Some(url) = url else { return false };
+    if crate::open_in::open_external(tx, &url) {
+        if let Some(slot) = s.kernel.slots.try_get_mut(&LIMIT) {
+            slot.pending_refresh_on_focus = true;
+        }
+        true
+    } else {
+        false
+    }
 }
 
 pub(crate) fn refresh_now(s: &mut App, tx: &mut Tx) {
@@ -512,27 +525,6 @@ fn poll(s: &mut App, tx: &mut Tx) -> bool {
     false
 }
 
-fn window_label(window: &str) -> &'static str {
-    match window {
-        "fiveHour" => "5-hour window",
-        "daily" => "Daily window",
-        "monthly" => "Monthly window",
-        _ => "Current window",
-    }
-}
-
-fn reset_label(reset_at: Option<i64>, now_ms: i64) -> String {
-    let Some(at) = reset_at else { return "Reset time unavailable".to_owned() };
-    let when = if at > now_ms {
-        let (t, today) = (LocalTime::at(at), LocalTime::at(now_ms));
-        let same_day = (t.year, t.month, t.day) == (today.year, today.month, today.day) && at - now_ms < 86_400_000;
-        if same_day { short_time(t) } else { date_time(t) }
-    } else {
-        "soon".to_owned()
-    };
-    format!("Resets {when}")
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ButtonTone {
     DangerOutline,
@@ -571,49 +563,11 @@ fn credits_will_unlock(s: &App) -> (bool, bool) {
     (recharge, upgrade)
 }
 
-fn window_title_label(window: Option<&str>) -> &'static str {
-    match window {
-        Some("fiveHour") => "5-hour",
-        Some("daily") => "Daily",
-        Some("monthly") => "Monthly",
-        _ => "Plan",
-    }
-}
-
-fn notice_title(notice: &LimitNotice) -> String {
-    match notice.kind {
-        LimitKind::ModelNotAllowed => "Model not available on this plan".to_owned(),
-        LimitKind::RateLimited => "Rate limit reached - try again shortly".to_owned(),
-        LimitKind::ConcurrencyLimited => "Concurrent request limit reached".to_owned(),
-        LimitKind::UpstreamBudget => "Athelia usage budget reached".to_owned(),
-        LimitKind::PlanLimit if notice.hard_cap => match notice.reason.as_deref() {
-            Some("requests") => format!("{} request limit reached", window_title_label(notice.window.as_deref())),
-            Some("cost") => format!("{} usage allowance reached", window_title_label(notice.window.as_deref())),
-            Some("tokens") => format!("{} credit limit reached", window_title_label(notice.window.as_deref())),
-            _ => "Plan limit reached".to_owned(),
-        },
-        LimitKind::PlanLimit if notice.balance => "Balance exhausted".to_owned(),
-        LimitKind::PlanLimit => match notice.window.as_deref() {
-            Some(window) => format!("{} limit reached", window_title_label(Some(window))),
-            None => "Credit limit reached".to_owned(),
-        },
-    }
-}
-
-fn remaining_line(notice: &LimitNotice) -> Option<String> {
-    let remaining = notice.remaining.as_ref()?;
-    let suffix = match notice.unit {
-        Some(LimitUnit::Requests) => " requests",
-        Some(LimitUnit::Credits) => " credits",
-        Some(LimitUnit::Usd) | None => "",
-    };
-    Some(format!("Remaining: {}{suffix}", format_amount(remaining)))
-}
-
 /// Restrained red-outlined inline limit notice rendered in the composer dock. It preserves the
-/// draft and transcript, never animates/flashes, and offers only eligible recovery actions:
-/// Recharge (red outline, primary) when server offers say credits will unlock use, Upgrade plan
-/// (secondary) when a higher plan is available, and reset guidance instead for hard caps.
+/// draft and transcript, never animates/flashes, and offers only server-eligible recovery actions:
+/// Recharge (red outline, primary) when server eligibility says credits will unlock use, Upgrade
+/// plan (secondary) when a higher plan is available, and reset guidance for hard caps without
+/// ineffective purchase buttons.
 pub(crate) fn tray(s: &App, p: &Pal) -> Option<El> {
     let slot = s.kernel.slots.try_untracked(&LIMIT)?;
     if slot.panel != Panel::Shown {
@@ -626,34 +580,44 @@ pub(crate) fn tray(s: &App, p: &Pal) -> Option<El> {
     let mut detail: Vec<String> = Vec::new();
     let (mut recharge_ok, mut upgrade_ok) = (false, false);
     match notice.kind {
-        LimitKind::PlanLimit if notice.hard_cap => {
-            detail.push("This is a hard plan limit; recharge credits or an upgrade do not lift it.".to_owned());
-            if let Some(at) = notice.resets_at_ms {
-                detail.push(reset_label(Some(at), now_ms));
-            } else {
-                detail.push("Wait for the limit window to reset before trying again.".to_owned());
-            }
-        }
         LimitKind::PlanLimit => {
-            if let Some(window) = notice.window.as_deref() {
-                detail.push(window_label(window).to_owned());
-            }
-            if !notice.balance {
-                if let Some(used_limit) = used_limit_line(notice) {
-                    detail.push(used_limit);
+            match (notice.recharge_eligible, notice.upgrade_eligible) {
+                (Some(recharge), Some(upgrade)) => {
+                    recharge_ok = recharge;
+                    upgrade_ok = upgrade;
                 }
+                _ if !notice.hard_cap => {
+                    let (recharge, upgrade) = credits_will_unlock(s);
+                    recharge_ok = recharge;
+                    upgrade_ok = upgrade;
+                }
+                _ => {}
             }
-            if let Some(remaining) = remaining_line(notice) {
-                detail.push(remaining);
-            }
-            if let Some(at) = notice.resets_at_ms {
-                detail.push(reset_label(Some(at), now_ms));
-            }
-            let (recharge, upgrade) = credits_will_unlock(s);
-            recharge_ok = recharge;
-            upgrade_ok = upgrade;
-            if !recharge_ok && !upgrade_ok {
-                detail.push("No recharge or upgrade option is available for this limit right now.".to_owned());
+            if notice.hard_cap {
+                detail.push("This is a hard plan limit; recharge credits cannot lift it.".to_owned());
+                if let Some(at) = notice.resets_at_ms {
+                    detail.push(reset_label(Some(at), now_ms));
+                } else {
+                    detail.push("Wait for the limit window to reset before trying again.".to_owned());
+                }
+            } else {
+                if let Some(window) = notice.window.as_deref() {
+                    detail.push(window_label(window).to_owned());
+                }
+                if !notice.balance {
+                    if let Some(used_limit) = used_limit_line(notice) {
+                        detail.push(used_limit);
+                    }
+                }
+                if let Some(remaining) = remaining_line(notice) {
+                    detail.push(remaining);
+                }
+                if let Some(at) = notice.resets_at_ms {
+                    detail.push(reset_label(Some(at), now_ms));
+                }
+                if !recharge_ok && !upgrade_ok {
+                    detail.push("No recharge or upgrade option is available for this limit right now.".to_owned());
+                }
             }
         }
         LimitKind::UpstreamBudget => {
@@ -674,14 +638,14 @@ pub(crate) fn tray(s: &App, p: &Pal) -> Option<El> {
     let mut actions = row().key("athelia-limit-actions").gap(6.0).center_y().wrap().justify_end();
     if recharge_ok {
         actions = actions.child(limit_button(p, "athelia-limit-recharge", "Recharge", ButtonTone::DangerOutline, |s, tx| {
-            if !open_billing(s, tx) {
+            if !open_notice_action(s, tx, true) {
                 crate::status_toast::say(s, "Recharge unavailable", "No trusted Athelia billing page is configured for this app.");
             }
         }));
     }
     if upgrade_ok {
         actions = actions.child(limit_button(p, "athelia-limit-upgrade", "Upgrade plan", ButtonTone::Secondary, |s, tx| {
-            if !open_billing(s, tx) {
+            if !open_notice_action(s, tx, false) {
                 crate::status_toast::say(s, "Plan changes unavailable", "No trusted Athelia plans/billing page is configured for this app.");
             }
         }));

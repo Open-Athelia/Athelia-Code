@@ -1,6 +1,9 @@
-//! Parsing for server-authoritative Athelia plan/window limit refusals.
+//! Parsing, destination validation and display copy for server-authoritative Athelia plan/window
+//! limit refusals.
 
+use rune::LocalTime;
 use serde_json::Value;
+use session_view::turn_errors::{date_time, short_time};
 
 use super::{LimitAmount, LimitKind, LimitNotice, LimitUnit, clean_text, valid_window};
 use crate::account::http::{self, WebPage};
@@ -94,6 +97,66 @@ fn normalize_decimal(raw: &str) -> Option<String> {
     (normalized.len() <= 40).then_some(normalized)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConsoleAction {
+    Upgrade,
+    Recharge,
+}
+
+fn valid_plan_key(value: &str) -> bool {
+    let mut chars = value.bytes();
+    let Some(first) = chars.next() else { return false };
+    value.len() <= 32
+        && first.is_ascii_lowercase()
+        && value != "free"
+        && chars.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Accepts only the exact canonical server-owned console action URLs:
+/// `{origin}/console?tab=billing&action=upgrade&plan={key}&currency={INR|USD}` or
+/// `{origin}/console?tab=billing&action=recharge&pack={pack}&currency={INR|USD}`.
+/// No other origin, path, query key, ordering, fragment or encoding is allowed.
+fn valid_action_url(raw: &str, action: ConsoleAction) -> Option<String> {
+    let origin = http::configured_web_origin()?;
+    if raw.len() > 512 {
+        return None;
+    }
+    let prefix = match action {
+        ConsoleAction::Upgrade => format!("{origin}/console?tab=billing&action=upgrade&plan="),
+        ConsoleAction::Recharge => format!("{origin}/console?tab=billing&action=recharge&pack="),
+    };
+    let rest = raw.strip_prefix(prefix.as_str())?;
+    let (value, currency) = rest.split_once("&currency=")?;
+    if !matches!(currency, "INR" | "USD") {
+        return None;
+    }
+    let valid = match action {
+        ConsoleAction::Upgrade => valid_plan_key(value),
+        ConsoleAction::Recharge => matches!(value, "mini" | "small" | "medium" | "large" | "mega"),
+    };
+    valid.then(|| raw.to_owned())
+}
+
+fn parse_action_url(raw: Option<&str>, action: ConsoleAction) -> Option<String> {
+    let raw = raw?;
+    if let Some(url) = valid_action_url(raw, action) {
+        return Some(url);
+    }
+    if !raw.starts_with("/console?") || raw.len() > 512 {
+        return None;
+    }
+    let origin = http::configured_web_origin()?;
+    let candidate = format!("{origin}{raw}");
+    valid_action_url(&candidate, action)
+}
+
+pub(super) fn is_trusted_notice_url(url: &str) -> bool {
+    url.len() <= 512
+        && (http::is_allowed_page_url(WebPage::Billing, url)
+            || valid_action_url(url, ConsoleAction::Upgrade).is_some()
+            || valid_action_url(url, ConsoleAction::Recharge).is_some())
+}
+
 fn parse_upgrade_url(err: &Value) -> Option<String> {
     let origin = http::configured_web_origin()?;
     let allowed = |url: &str| url.len() <= 512 && http::is_allowed_page_url(WebPage::Billing, url);
@@ -142,7 +205,6 @@ pub(super) fn parse_notice(data: &Value) -> Option<LimitNotice> {
     let used = parse_amount(inner.get("used"), unit);
     let limit = parse_amount(inner.get("limit"), unit);
     let remaining = parse_amount(inner.get("remaining").or_else(|| inner.get("available")), unit);
-    let upgrade_url = parse_upgrade_url(inner);
     let message = inner
         .get("message")
         .and_then(Value::as_str)
@@ -173,6 +235,34 @@ pub(super) fn parse_notice(data: &Value) -> Option<LimitNotice> {
                     || message.to_ascii_lowercase().contains("recharge balance")
                     || message.to_ascii_lowercase().contains("balance is exhausted"))
         });
+    // Server-authoritative eligibility (when present) gates the Recharge/Upgrade actions and supplies
+    // the exact allowlisted target-specific console URLs. Older servers without `eligibility` keep
+    // the local offers-based fallback in the tray.
+    let eligibility = inner.get("eligibility").filter(|value| value.is_object());
+    let legacy_upgrade_url = parse_upgrade_url(inner);
+    let eligibility_upgrade_url = parse_action_url(
+        eligibility.and_then(|e| e.pointer("/upgrade/url")).and_then(Value::as_str),
+        ConsoleAction::Upgrade,
+    );
+    let eligibility_recharge_url = parse_action_url(
+        eligibility.and_then(|e| e.pointer("/recharge/url")).and_then(Value::as_str),
+        ConsoleAction::Recharge,
+    )
+    .or_else(|| parse_action_url(inner.get("rechargeUrl").and_then(Value::as_str), ConsoleAction::Recharge))
+    .or_else(|| parse_action_url(inner.get("rechargePath").and_then(Value::as_str), ConsoleAction::Recharge));
+    let (recharge_eligible, upgrade_eligible, upgrade_url, recharge_url) = match eligibility {
+        Some(eligible) => {
+            let recharge_ok = eligible.pointer("/recharge/eligible").and_then(Value::as_bool).unwrap_or(false);
+            let upgrade_ok = eligible.pointer("/upgrade/eligible").and_then(Value::as_bool).unwrap_or(false);
+            (
+                Some(recharge_ok),
+                Some(upgrade_ok),
+                if upgrade_ok { eligibility_upgrade_url.or(legacy_upgrade_url) } else { None },
+                if recharge_ok { eligibility_recharge_url } else { None },
+            )
+        }
+        None => (None, None, legacy_upgrade_url, eligibility_recharge_url),
+    };
     Some(LimitNotice {
         kind,
         plan_id,
@@ -189,5 +279,85 @@ pub(super) fn parse_notice(data: &Value) -> Option<LimitNotice> {
         balance,
         message,
         upgrade_url,
+        recharge_url,
+        recharge_eligible,
+        upgrade_eligible,
     })
+}
+
+fn format_amount(amount: &LimitAmount) -> String {
+    match amount {
+        LimitAmount::Integer(value) => value.to_string(),
+        LimitAmount::Usd(value) => format!("${value}"),
+    }
+}
+
+pub(super) fn used_limit_line(notice: &LimitNotice) -> Option<String> {
+    let (used, limit) = (notice.used.as_ref()?, notice.limit.as_ref()?);
+    let suffix = match notice.unit {
+        Some(LimitUnit::Requests) => " requests",
+        Some(LimitUnit::Credits) => " credits",
+        Some(LimitUnit::Usd) | None => "",
+    };
+    Some(format!("{} / {} used{suffix}", format_amount(used), format_amount(limit)))
+}
+
+pub(super) fn window_label(window: &str) -> &'static str {
+    match window {
+        "fiveHour" => "5-hour window",
+        "daily" => "Daily window",
+        "monthly" => "Monthly window",
+        _ => "Current window",
+    }
+}
+
+pub(super) fn reset_label(reset_at: Option<i64>, now_ms: i64) -> String {
+    let Some(at) = reset_at else { return "Reset time unavailable".to_owned() };
+    let when = if at > now_ms {
+        let (t, today) = (LocalTime::at(at), LocalTime::at(now_ms));
+        let same_day = (t.year, t.month, t.day) == (today.year, today.month, today.day) && at - now_ms < 86_400_000;
+        if same_day { short_time(t) } else { date_time(t) }
+    } else {
+        "soon".to_owned()
+    };
+    format!("Resets {when}")
+}
+
+fn window_title_label(window: Option<&str>) -> &'static str {
+    match window {
+        Some("fiveHour") => "5-hour",
+        Some("daily") => "Daily",
+        Some("monthly") => "Monthly",
+        _ => "Plan",
+    }
+}
+
+pub(super) fn notice_title(notice: &LimitNotice) -> String {
+    match notice.kind {
+        LimitKind::ModelNotAllowed => "Model not available on this plan".to_owned(),
+        LimitKind::RateLimited => "Rate limit reached - try again shortly".to_owned(),
+        LimitKind::ConcurrencyLimited => "Concurrent request limit reached".to_owned(),
+        LimitKind::UpstreamBudget => "Athelia usage budget reached".to_owned(),
+        LimitKind::PlanLimit if notice.hard_cap => match notice.reason.as_deref() {
+            Some("requests") => format!("{} request limit reached", window_title_label(notice.window.as_deref())),
+            Some("cost") => format!("{} usage allowance reached", window_title_label(notice.window.as_deref())),
+            Some("tokens") => format!("{} credit limit reached", window_title_label(notice.window.as_deref())),
+            _ => "Plan limit reached".to_owned(),
+        },
+        LimitKind::PlanLimit if notice.balance => "Balance exhausted".to_owned(),
+        LimitKind::PlanLimit => match notice.window.as_deref() {
+            Some(window) => format!("{} limit reached", window_title_label(Some(window))),
+            None => "Credit limit reached".to_owned(),
+        },
+    }
+}
+
+pub(super) fn remaining_line(notice: &LimitNotice) -> Option<String> {
+    let remaining = notice.remaining.as_ref()?;
+    let suffix = match notice.unit {
+        Some(LimitUnit::Requests) => " requests",
+        Some(LimitUnit::Credits) => " credits",
+        Some(LimitUnit::Usd) | None => "",
+    };
+    Some(format!("Remaining: {}{suffix}", format_amount(remaining)))
 }
