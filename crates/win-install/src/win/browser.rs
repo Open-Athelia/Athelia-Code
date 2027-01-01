@@ -10,7 +10,7 @@
 
 #![allow(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[cfg(target_os = "windows")]
@@ -20,7 +20,7 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1D
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::Shell::ShellExecuteW;
 #[cfg(target_os = "windows")]
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{SHOW_WINDOW_CMD, SW_HIDE, SW_SHOWNORMAL};
 
 use super::folders;
 
@@ -129,17 +129,93 @@ fn valid_scheme(url: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
 }
 
-fn shell_execute_url(url: &str) -> Result<(), String> {
-    let verb: Vec<u16> = "open\0".encode_utf16().collect();
-    let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: both strings are NUL-terminated UTF-16 buffers that outlive the call; the shell
-    // only reads them and returns a shell instance code.
-    let result = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(target.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+fn wide_null(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn shell_execute_file(verb: &str, file: &str, parameters: Option<&str>, show: SHOW_WINDOW_CMD) -> Result<(), String> {
+    let verb = wide_null(verb);
+    let file = wide_null(file);
+    let parameters = parameters.map(wide_null);
+    let parameters_ptr = parameters.as_ref().map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr()));
+    // SAFETY: every string pointer is a NUL-terminated UTF-16 buffer that outlives this call; the
+    // shell only reads them and returns a shell instance code.
+    let result = unsafe { ShellExecuteW(None, PCWSTR(verb.as_ptr()), PCWSTR(file.as_ptr()), parameters_ptr, PCWSTR::null(), show) };
     if (result.0 as usize) > 32 {
         Ok(())
     } else {
-        Err(format!("ShellExecuteW could not open the URL ({})", result.0 as usize))
+        Err(format!("ShellExecuteW could not open the target ({})", result.0 as usize))
     }
+}
+
+fn with_com<T>(open: impl FnOnce() -> T) -> T {
+    // SAFETY: initializing COM on the calling thread is permitted from any thread; a failed or
+    // already-initialized result is handled without balancing with CoUninitialize unless we own it.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let uninitialize_com = com.is_ok();
+    let result = open();
+    if uninitialize_com {
+        // SAFETY: balances the successful CoInitializeEx above on this same thread.
+        unsafe { CoUninitialize() };
+    }
+    result
+}
+
+fn quote_windows_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(ch);
+                backslashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+fn shell_execute_url(url: &str) -> Result<(), String> {
+    shell_execute_file("open", url, None, SW_SHOWNORMAL)
+}
+
+/// Test-only native handoff target used when the harness records external opens: the fixed
+/// binary still reaches `ShellExecuteW`, but the URL is handed to a local verified handler exe
+/// (hidden, one quoted argument) instead of the machine's default browser. The hook is ignored
+/// outside recording mode, so normal launches and owner-live launches always use the OS URL
+/// association; no URL is logged or opened when the handler is absent.
+fn isolated_shell_handler() -> Result<Option<PathBuf>, String> {
+    if std::env::var_os("HARNESS_OPEN_EXTERNAL_LOG").is_none() {
+        return Ok(None);
+    }
+    let Some(raw) = std::env::var_os("HARNESS_OPEN_EXTERNAL_HANDLER") else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        return Err("isolated handoff handler is empty".to_owned());
+    }
+    let path = PathBuf::from(raw);
+    if path.is_absolute() && path.is_file() {
+        Ok(Some(path))
+    } else {
+        Err("isolated handoff handler is unavailable".to_owned())
+    }
+}
+
+fn shell_execute_isolated_handler(handler: &Path, url: &str) -> Result<(), String> {
+    let handler = handler.to_str().ok_or("isolated handoff handler path is not UTF-8")?;
+    let parameters = quote_windows_arg(url);
+    shell_execute_file("open", handler, Some(&parameters), SW_HIDE)
 }
 
 fn rundll32_url(url: &str) -> Result<(), String> {
@@ -174,19 +250,15 @@ pub fn open_url_in_default_browser(url: &str) -> Result<(), String> {
     if url.is_empty() || url.chars().any(char::is_control) || !valid_scheme(url) {
         return Err("invalid external URL".to_owned());
     }
+    if let Some(handler) = isolated_shell_handler()? {
+        return with_com(|| shell_execute_isolated_handler(&handler, url));
+    }
     if profile_folders_redirected() {
         return rundll32_url(url);
     }
-    // SAFETY: initializing COM on the calling thread is permitted from any thread; a failed or
-    // already-initialized result is handled without balancing with CoUninitialize unless we own it.
-    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-    let uninitialize_com = com.is_ok();
-    let result = shell_execute_url(url).or_else(|shell_error| {
-        rundll32_url(url).map_err(|fallback_error| format!("{shell_error}; fallback failed: {fallback_error}"))
-    });
-    if uninitialize_com {
-        // SAFETY: balances the successful CoInitializeEx above on this same thread.
-        unsafe { CoUninitialize() };
-    }
-    result
+    with_com(|| {
+        shell_execute_url(url).or_else(|shell_error| {
+            rundll32_url(url).map_err(|fallback_error| format!("{shell_error}; fallback failed: {fallback_error}"))
+        })
+    })
 }

@@ -84,16 +84,22 @@ pub fn record(kind: &str, fields: &[(&str, &str)]) -> bool {
 /// regular profile environment, never an isolated preview profile or private/browser switches.
 #[allow(clippy::disallowed_methods)]
 pub fn open_url(tx: &mut rune::Tx, url: &str) -> bool {
-    if record("openExternal", &[("url", url)]) {
-        return true;
-    }
+    let recorded = record("openExternal", &[("url", url)]);
     #[cfg(target_os = "windows")]
     {
+        // Recording normally suppresses the real open. A test may opt into an isolated native
+        // ShellExecuteW handoff to a local handler while still keeping the recorded URL evidence.
+        if recorded && std::env::var_os("HARNESS_OPEN_EXTERNAL_HANDLER").is_none() {
+            return true;
+        }
         let _ = tx;
         win_install::open_url_in_default_browser(url).is_ok()
     }
     #[cfg(not(target_os = "windows"))]
     {
+        if recorded {
+            return true;
+        }
         tx.open_url(url).is_ok()
     }
 }
