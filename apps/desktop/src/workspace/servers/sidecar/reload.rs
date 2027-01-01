@@ -74,7 +74,7 @@ pub(crate) fn reload_provider() -> Result<ReloadOutcome, String> {
     ief_plugin::sync_memory_scope_snapshot(&env);
     ief_plugin::apply(&mut env);
     let current_info = service::read_info(&file).ok_or_else(|| "local_service_unavailable".to_owned())?;
-    let resolved = cli::resolve(&env, isolated).map_err(|_| "local_service_unavailable".to_owned())?;
+    let resolved = cli::resolve(&env, isolated).map_err(|_| "cli_unavailable".to_owned())?;
     if let (Some(running), Some(next)) = (current_info.version.as_deref(), resolved.version.as_deref())
         && running != next
     {

@@ -1,7 +1,10 @@
 //! Off-UI-thread browser OAuth exchange, OS credential-store lifecycle, provider apply and
 //! reconciliation workers for the inference connection.
 
-use opencode_plugin_runtime::secrets::{Credentials, SecretValue};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use opencode_plugin_runtime::secrets::SecretValue;
 use rune::Tx;
 use serde_json::json;
 
@@ -15,7 +18,11 @@ use super::sidecar_env;
 use super::store::{self, StoredInference};
 use super::types::*;
 
-const PROVIDER_READY_ATTEMPTS: u32 = 25;
+// The bundled CLI loads custom providers asynchronously after the service answers: isolated
+// 2.4.6 probes observed providers.athelia appear ~2 s after readiness, with slower starts under
+// disk/AV load. Keep a bounded 15 s wall-clock window and preserve the final probe error class.
+// A 503 answer is treated as "still loading", not as a failed status check.
+const PROVIDER_READY_WINDOW_MS: u64 = 15_000;
 const PROVIDER_READY_DELAY_MS: u64 = 200;
 
 pub(super) fn spawn_work(
@@ -131,20 +138,37 @@ fn valid_credit_id(value: &str) -> bool {
 
 fn provider_ready_now(expected_models: &[String]) -> Result<bool, String> {
     let Some(server) = crate::servers::sidecar::current() else { return Ok(false) };
-    let providers = server.get("/api/provider").map_err(|_| "provider_check_failed".to_owned())?;
-    let models = server.get("/api/model").map_err(|_| "provider_check_failed".to_owned())?;
+    // The actual catalogue shape is `{location, data: [...]}` (with a raw array accepted for
+    // fixture compatibility); both are handled by sidecar_env::provider_ready.
+    let providers = match server.get("/api/provider") {
+        Ok(value) => value,
+        Err(error) if error.status() == Some(503) => return Ok(false),
+        Err(_) => return Err("provider_check_failed".to_owned()),
+    };
+    let models = match server.get("/api/model") {
+        Ok(value) => value,
+        Err(error) if error.status() == Some(503) => return Ok(false),
+        Err(_) => return Err("provider_check_failed".to_owned()),
+    };
     Ok(sidecar_env::provider_ready(&providers, &models, expected_models))
 }
 
 fn wait_provider_ready(expected_models: &[String]) -> Result<(), String> {
-    for attempt in 0..PROVIDER_READY_ATTEMPTS {
+    let deadline = Instant::now() + Duration::from_millis(PROVIDER_READY_WINDOW_MS);
+    let mut last_error: Option<String> = None;
+    loop {
         match provider_ready_now(expected_models) {
             Ok(true) => return Ok(()),
-            Ok(false) | Err(_) if attempt + 1 < PROVIDER_READY_ATTEMPTS => std::thread::sleep(std::time::Duration::from_millis(PROVIDER_READY_DELAY_MS)),
-            Ok(false) | Err(_) => return Err("provider_not_ready".to_owned()),
+            Ok(false) => last_error = None,
+            Err(error) => last_error = Some(error),
         }
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(PROVIDER_READY_DELAY_MS).min(deadline.saturating_duration_since(now)));
     }
-    Err("provider_not_ready".to_owned())
+    Err(last_error.unwrap_or_else(|| "provider_not_ready".to_owned()))
 }
 
 fn apply_provider(record: &StoredInference) -> Result<ApplyOutcome, String> {
@@ -155,12 +179,6 @@ fn apply_provider(record: &StoredInference) -> Result<ApplyOutcome, String> {
             Ok(ApplyOutcome::Applied)
         }
     }
-}
-
-fn explicit_inference_cleanup(store: &Credentials, record: &StoredInference, raw: &str, read_token: &str) {
-    let endpoint = Endpoint { origin: record.origin.clone() };
-    let _ = store::delete_raw_if_matches(store, &record.origin, raw);
-    let _ = contract::revoke_inference(&endpoint, read_token);
 }
 
 fn exchange_flow(flow: &BrowserFlow, code: &str) -> ExchangeOutcome {
@@ -292,18 +310,19 @@ fn exchange_inner(flow: &BrowserFlow, code: &str, account_out: &mut Option<Prepa
             return Err(error);
         }
     };
-    let outcome = match apply_provider(&saved.record) {
+    // A transient sidecar/readiness failure must not revoke the freshly-issued device key or
+    // demand another browser authorization. Keep the verified record with its cleanup guard and
+    // surface the failure as a retryable Blocked state; the guard still revokes it if the UI
+    // rejects or supersedes this exchange before acceptance.
+    let apply = match apply_provider(&saved.record) {
         Ok(outcome) => outcome,
-        Err(error) => {
-            explicit_inference_cleanup(&store, &saved.record, saved.raw.as_str(), read_token.as_str());
-            return Err(error);
-        }
+        Err(error) => ApplyOutcome::Failed(error),
     };
     let key = ConnectedKey::from_record(&saved.record);
     let cleanup = InferenceCleanup::new(store, saved.record, saved.raw, read_token);
     Ok(ExchangeReady {
-        inference: PreparedInference { identity, key, cleanup },
-        apply: outcome,
+        inference: PreparedInference { identity, key, cleanup, completion: Arc::clone(&flow.completion) },
+        apply,
     })
 }
 

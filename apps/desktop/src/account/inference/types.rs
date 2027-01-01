@@ -10,7 +10,7 @@ use crate::account::model::{CredentialIdentity, Profile};
 use crate::account::ownership::GrantGuard;
 
 use super::contract::KeyMetadata;
-use super::oauth::{self, BrowserFlow};
+use super::oauth::{self, BrowserCompletion, BrowserFlow};
 use super::store::StoredInference;
 
 pub(super) const CHECK_INTERVAL_MS: i64 = 300_000;
@@ -46,10 +46,11 @@ impl ConnectedKey {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ApplyOutcome {
     Applied,
     Busy,
+    Failed(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +69,7 @@ impl BlockKind {
 
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::ProviderUnavailable => "Athelia setup is waiting for the local workspace provider. Retry setup.",
+            Self::ProviderUnavailable => "Athelia setup is waiting for the local workspace provider. Choose Retry setup; you do not need to sign in again.",
             Self::Offline => "Could not verify the Athelia connection with the server. Check your connection and retry.",
         }
     }
@@ -96,7 +97,8 @@ pub(super) struct CleanupInner {
 }
 
 /// Cleans the saved inference key and best-effort revokes it if a prepared connection is dropped
-/// before the UI accepts it (window closed, stale generation, config change, or failed apply).
+/// before the UI accepts it (window closed, stale generation, or config/account change). A failed
+/// local provider apply is accepted into the retryable Blocked state instead of dropped here.
 pub(super) struct InferenceCleanup {
     inner: Arc<CleanupInner>,
 }
@@ -138,6 +140,7 @@ pub(super) struct PreparedInference {
     pub(super) identity: CredentialIdentity,
     pub(super) key: ConnectedKey,
     pub(super) cleanup: InferenceCleanup,
+    pub(super) completion: Arc<BrowserCompletion>,
 }
 
 pub(super) struct PreparedAccount {
@@ -175,10 +178,10 @@ pub(super) enum State {
     Disconnected { notice: Option<String>, reload: ReloadState },
     StartingBrowser { identity: Option<CredentialIdentity> },
     WaitingBrowser { flow: BrowserFlow, stop: Arc<AtomicBool> },
-    Exchanging { id: u64 },
+    Exchanging { id: u64, completion: Arc<BrowserCompletion> },
     Applying { pending: PreparedInference, stage: ApplyStage },
     Connected { identity: CredentialIdentity, key: ConnectedKey, notice: Option<String>, next_check_ms: i64 },
-    Blocked { identity: CredentialIdentity, key: ConnectedKey, kind: BlockKind, next_check_ms: i64 },
+    Blocked { identity: CredentialIdentity, key: ConnectedKey, kind: BlockKind, notice: Option<String>, next_check_ms: i64 },
     Disconnecting { identity: CredentialIdentity, key: ConnectedKey },
 }
 
@@ -260,16 +263,15 @@ pub(super) fn notice_for(code: &str) -> String {
         "user_mismatch" | "identity_changed" | "inference_identity_mismatch" => "The Athelia account changed during connection. Start again.".to_owned(),
         "invalid_grant" | "invalid_grant_response" | "invalid_inference_response" => "The Athelia server returned an invalid connection response. Nothing was saved.".to_owned(),
         "invalid_parent" | "parent_revoked" | "invalid_device_credential" => "The Athelia sign-in is no longer valid. Sign in again.".to_owned(),
-        "provider_conflict" | "config_invalid" => "An existing provider named Athelia is configured. It was not overwritten.".to_owned(),
-        "provider_not_ready"
-        | "managed_service_required"
-        | "local_service_unavailable"
-        | "service_version_mismatch"
-        | "service_restart_timeout"
-        | "service_restart_failed"
-        | "activity_unavailable" => {
-            "Athelia inference could not be applied to the local workspace. Your account and data were preserved.".to_owned()
-        }
+        "provider_conflict" => "An existing provider named Athelia is configured. It was not overwritten. Remove or rename it, then choose Retry setup; you do not need to sign in again.".to_owned(),
+        "config_invalid" => "The existing local workspace configuration is not valid for adding Athelia. Correct or remove it, then choose Retry setup; you do not need to sign in again.".to_owned(),
+        "provider_not_ready" => "Athelia could not confirm the local workspace provider became ready in time. Choose Retry setup; your sign-in was kept and you do not need to sign in again.".to_owned(),
+        "provider_check_failed" => "Athelia could not read the local workspace provider status. Choose Retry setup; your sign-in was kept. If it repeats, restart Athelia from its complete verified package.".to_owned(),
+        "cli_unavailable" => "Athelia could not find or start its bundled local workspace CLI (opencode-cli). Reopen Athelia from its complete verified package with opencode-cli beside athelia.exe, then choose Retry setup; you do not need to sign in again.".to_owned(),
+        "managed_service_required" | "managed_service_unavailable" | "local_service_unavailable" => "Athelia could not reach its managed local workspace service. Reopen Athelia from its complete verified package, then choose Retry setup; you do not need to sign in again.".to_owned(),
+        "service_version_mismatch" => "The running local workspace service uses a different CLI version than this Athelia build. Close the older service, reopen Athelia from its complete verified package, then choose Retry setup.".to_owned(),
+        "service_restart_timeout" | "service_restart_failed" => "The local workspace service could not restart to apply Athelia. Wait for running work to finish, then choose Retry setup; you do not need to sign in again.".to_owned(),
+        "activity_unavailable" => "Athelia could not check whether a local workspace response is still running. Wait for it to finish, then choose Retry setup; you do not need to sign in again.".to_owned(),
         "credential_already_present" | "credential_changed" => {
             "The Athelia account changed while connecting. Start again.".to_owned()
         }

@@ -1,5 +1,6 @@
 //! One pure transition function for the inference connection state machine.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use rune::machine::Effects;
@@ -31,6 +32,27 @@ fn cancel_and_reload(inf: &mut Inference, code: &str, now_ms: i64) -> State {
     reload_pending(Some(notice_notice(code)), now_ms)
 }
 
+/// Local apply failures keep the already-saved grant and can be retried from Blocked without a
+/// second browser authorization. Account/origin/credential changes still require a fresh sign-in.
+fn retry_apply_without_reauth(code: &str) -> bool {
+    matches!(
+        code,
+        "provider_not_ready"
+            | "provider_check_failed"
+            | "cli_unavailable"
+            | "managed_service_unavailable"
+            | "managed_service_required"
+            | "local_service_unavailable"
+            | "service_version_mismatch"
+            | "service_restart_timeout"
+            | "service_restart_failed"
+            | "activity_unavailable"
+            | "provider_conflict"
+            | "config_invalid"
+            | "task_unavailable"
+    )
+}
+
 pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
     let mut fx = Effects::none();
     let now_ms = match &event {
@@ -51,9 +73,9 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
             inf.dialog = Dialog::Closed;
             State::Connected { identity, key, notice, next_check_ms }
         }
-        (State::Blocked { identity, key, kind, next_check_ms }, Event::Close) => {
+        (State::Blocked { identity, key, kind, notice, next_check_ms }, Event::Close) => {
             inf.dialog = Dialog::Closed;
-            State::Blocked { identity, key, kind, next_check_ms }
+            State::Blocked { identity, key, kind, notice, next_check_ms }
         }
         (State::Applying { pending, stage }, Event::Close) => {
             inf.dialog = Dialog::Closed;
@@ -68,7 +90,8 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
             inf.dialog = Dialog::Closed;
             cancel_waiting(inf, "cancelled")
         }
-        (State::Exchanging { .. }, Event::Close) => {
+        (State::Exchanging { completion, .. }, Event::Close) => {
+            completion.failure("Connection was cancelled in Athelia. Return to Athelia and try again.", false);
             inf.dialog = Dialog::Closed;
             cancel_waiting(inf, "cancelled")
         }
@@ -84,14 +107,17 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
         (State::Connected { identity, key, notice, next_check_ms }, Event::Cancel) => {
             State::Connected { identity, key, notice, next_check_ms }
         }
-        (State::Blocked { identity, key, kind, next_check_ms }, Event::Cancel) => State::Blocked { identity, key, kind, next_check_ms },
+        (State::Blocked { identity, key, kind, notice, next_check_ms }, Event::Cancel) => State::Blocked { identity, key, kind, notice, next_check_ms },
         (State::Applying { pending, stage }, Event::Cancel) => State::Applying { pending, stage },
         (State::WaitingBrowser { stop, .. }, Event::Cancel) => {
             stop.store(true, Ordering::SeqCst);
             cancel_waiting(inf, "cancelled")
         }
         (State::StartingBrowser { .. }, Event::Cancel) => cancel_waiting(inf, "cancelled"),
-        (State::Exchanging { .. }, Event::Cancel) => cancel_waiting(inf, "cancelled"),
+        (State::Exchanging { completion, .. }, Event::Cancel) => {
+            completion.failure("Connection was cancelled in Athelia. Return to Athelia and try again.", false);
+            cancel_waiting(inf, "cancelled")
+        }
         (State::Disconnecting { identity, key }, Event::Cancel) => State::Disconnecting { identity, key },
         (state, Event::Cancel) => state,
         (State::Disconnected { notice: _, reload }, Event::Rejected { message }) => State::Disconnected {
@@ -128,6 +154,7 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
                 identity,
                 key,
                 kind,
+                notice: None,
                 next_check_ms: now_ms.saturating_add(kind.retry_ms()),
             },
             RestoreOutcome::AccountInvalid => {
@@ -143,12 +170,12 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
             msg(&mut fx, Effect::Run(Action::StartBrowser { id, identity: identity.clone() }));
             State::StartingBrowser { identity }
         }
-        (State::Blocked { identity: _, key: _, .. }, Event::Continue { identity: account }) => {
+        (State::Blocked { identity, key, kind, notice, next_check_ms }, Event::Continue { .. }) => {
+            // A retryable local-provider state already has a saved grant. Never start a second
+            // browser authorization from it (deep links and banners only open this dialog); the
+            // explicit Retry setup action re-applies the saved grant instead.
             inf.dialog = Dialog::Open;
-            inf.generation = inf.generation.wrapping_add(1);
-            let id = inf.generation;
-            msg(&mut fx, Effect::Run(Action::StartBrowser { id, identity: account.clone() }));
-            State::StartingBrowser { identity: account }
+            State::Blocked { identity, key, kind, notice, next_check_ms }
         }
         (State::Checking, Event::Continue { identity }) => {
             inf.dialog = Dialog::Open;
@@ -171,8 +198,9 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
             stop.store(true, Ordering::SeqCst);
             match outcome {
                 CallbackOutcome::Code(code) => {
+                    let completion = Arc::clone(&flow.completion);
                     msg(&mut fx, Effect::Run(Action::Exchange { id, flow, code }));
-                    State::Exchanging { id }
+                    State::Exchanging { id, completion }
                 }
                 CallbackOutcome::Denied(code) => State::Disconnected {
                     notice: Some(notice_notice(&code)),
@@ -193,11 +221,12 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
             }
         }
         (State::WaitingBrowser { flow, stop }, Event::Callback { .. }) => State::WaitingBrowser { flow, stop },
-        (State::Exchanging { id: waiting }, Event::ExchangeResult { id, outcome, .. }) => {
+        (State::Exchanging { id: waiting, completion }, Event::ExchangeResult { id, outcome, .. }) => {
             if id == waiting && id == inf.generation {
                 match outcome.result {
                     Ok(ready) => match ready.apply {
                         ApplyOutcome::Applied => {
+                            completion.success();
                             msg(&mut fx, Effect::AcceptCleanup(ready.inference.cleanup));
                             inf.dialog = Dialog::Closed;
                             State::Connected {
@@ -211,14 +240,32 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
                             pending: ready.inference,
                             stage: ApplyStage::WaitingForIdle { next_check_ms: now_ms.saturating_add(BUSY_RETRY_MS) },
                         },
+                        ApplyOutcome::Failed(error) => {
+                            let notice = notice_notice(&error);
+                            completion.failure(notice.clone(), true);
+                            msg(&mut fx, Effect::AcceptCleanup(ready.inference.cleanup));
+                            State::Blocked {
+                                identity: ready.inference.identity,
+                                key: ready.inference.key,
+                                kind: BlockKind::ProviderUnavailable,
+                                notice: Some(notice),
+                                next_check_ms: now_ms.saturating_add(BlockKind::ProviderUnavailable.retry_ms()),
+                            }
+                        }
                     },
-                    Err(error) => reload_pending(Some(notice_notice(&error)), now_ms),
+                    Err(error) => {
+                        let notice = notice_notice(&error);
+                        completion.failure(notice.clone(), false);
+                        reload_pending(Some(notice), now_ms)
+                    }
                 }
             } else {
+                // A mismatched result belongs to a superseded exchange; discard only its cleanup
+                // and leave the current exchange's browser completion for its own result.
                 if let Ok(ready) = outcome.result {
                     msg(&mut fx, Effect::DiscardCleanup(ready.inference.cleanup));
                 }
-                State::Exchanging { id: waiting }
+                State::Exchanging { id: waiting, completion }
             }
         }
         (State::Applying { pending, stage }, Event::Tick { now_ms }) => match stage {
@@ -232,6 +279,7 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
         },
         (State::Applying { pending, .. }, Event::ApplyResult { id, result }) if id == inf.generation => match result {
             Ok(ApplyOutcome::Applied) => {
+                pending.completion.success();
                 msg(&mut fx, Effect::AcceptCleanup(pending.cleanup));
                 inf.dialog = Dialog::Closed;
                 State::Connected {
@@ -245,10 +293,53 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
                 pending,
                 stage: ApplyStage::WaitingForIdle { next_check_ms: now_ms.saturating_add(BUSY_RETRY_MS) },
             },
-            Err(error) => {
-                msg(&mut fx, Effect::DiscardCleanup(pending.cleanup));
-                reload_pending(Some(notice_notice(&error)), now_ms)
+            Ok(ApplyOutcome::Failed(error)) => {
+                let notice = notice_notice(&error);
+                pending.completion.failure(notice.clone(), true);
+                msg(&mut fx, Effect::AcceptCleanup(pending.cleanup));
+                State::Blocked {
+                    identity: pending.identity,
+                    key: pending.key,
+                    kind: BlockKind::ProviderUnavailable,
+                    notice: Some(notice),
+                    next_check_ms: now_ms.saturating_add(BlockKind::ProviderUnavailable.retry_ms()),
+                }
             }
+            Err(error) => {
+                let notice = notice_notice(&error);
+                let retry_apply = retry_apply_without_reauth(&error);
+                pending.completion.failure(notice.clone(), retry_apply);
+                msg(&mut fx, Effect::AcceptCleanup(pending.cleanup));
+                State::Blocked {
+                    identity: pending.identity,
+                    key: pending.key,
+                    kind: BlockKind::ProviderUnavailable,
+                    notice: Some(notice),
+                    next_check_ms: now_ms.saturating_add(BlockKind::ProviderUnavailable.retry_ms()),
+                }
+            }
+        },
+        (State::Blocked { identity, key, kind, notice, next_check_ms }, Event::ApplyResult { id, result }) if id == inf.generation => match result {
+            Ok(ApplyOutcome::Applied) => State::Connected {
+                identity,
+                key,
+                notice: None,
+                next_check_ms: now_ms.saturating_add(CHECK_INTERVAL_MS),
+            },
+            Ok(ApplyOutcome::Busy) => State::Blocked {
+                identity,
+                key,
+                kind,
+                notice,
+                next_check_ms: now_ms.saturating_add(BUSY_RETRY_MS),
+            },
+            Ok(ApplyOutcome::Failed(error)) | Err(error) => State::Blocked {
+                identity,
+                key,
+                kind: BlockKind::ProviderUnavailable,
+                notice: Some(notice_notice(&error)),
+                next_check_ms: now_ms.saturating_add(BlockKind::ProviderUnavailable.retry_ms()),
+            },
         },
         (State::Applying { pending, stage }, Event::ApplyResult { .. }) => State::Applying { pending, stage },
         (State::Connected { identity, key, notice, next_check_ms }, Event::Tick { now_ms }) => {
@@ -261,14 +352,14 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
                 State::Connected { identity, key, notice, next_check_ms }
             }
         }
-        (State::Blocked { identity, key, kind, next_check_ms }, Event::Tick { now_ms }) => {
+        (State::Blocked { identity, key, kind, notice, next_check_ms }, Event::Tick { now_ms }) => {
             if now_ms >= next_check_ms {
                 inf.generation = inf.generation.wrapping_add(1);
                 let id = inf.generation;
                 msg(&mut fx, Effect::Run(Action::Reconcile { id, identity: identity.clone(), key: key.clone() }));
-                State::Blocked { identity, key, kind, next_check_ms: now_ms.saturating_add(kind.retry_ms()) }
+                State::Blocked { identity, key, kind, notice, next_check_ms: now_ms.saturating_add(kind.retry_ms()) }
             } else {
-                State::Blocked { identity, key, kind, next_check_ms }
+                State::Blocked { identity, key, kind, notice, next_check_ms }
             }
         }
         (State::Connected { identity, key, notice, next_check_ms }, Event::ReconcileResult { id, result }) if id == inf.generation => match result {
@@ -287,13 +378,14 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
                 identity,
                 key,
                 kind,
+                notice: None,
                 next_check_ms: now_ms.saturating_add(kind.retry_ms()),
             },
         },
         (State::Connected { identity, key, notice, next_check_ms }, Event::ReconcileResult { .. }) => {
             State::Connected { identity, key, notice, next_check_ms }
         }
-        (State::Blocked { identity, key, kind, next_check_ms }, Event::ReconcileResult { id, result }) if id == inf.generation => match result {
+        (State::Blocked { identity, key, kind, notice, next_check_ms }, Event::ReconcileResult { id, result }) if id == inf.generation => match result {
             ReconcileOutcome::StillConnected => {
                 inf.dialog = Dialog::Closed;
                 State::Connected {
@@ -312,11 +404,12 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
                 identity,
                 key,
                 kind: next_kind,
+                notice: if next_kind == kind { notice } else { None },
                 next_check_ms: now_ms.saturating_add(next_kind.retry_ms()),
             },
         },
-        (State::Blocked { identity, key, kind, next_check_ms }, Event::ReconcileResult { .. }) => {
-            State::Blocked { identity, key, kind, next_check_ms }
+        (State::Blocked { identity, key, kind, notice, next_check_ms }, Event::ReconcileResult { .. }) => {
+            State::Blocked { identity, key, kind, notice, next_check_ms }
         }
         (State::Connected { identity, key, .. }, Event::Disconnect { .. }) => {
             inf.generation = inf.generation.wrapping_add(1);
@@ -354,7 +447,7 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
             reload => State::Disconnected { notice, reload },
         },
         (State::Disconnected { notice, .. }, Event::ReloadResult { id, result }) if id == inf.generation => match result {
-            Ok(ApplyOutcome::Applied) => State::Disconnected { notice, reload: ReloadState::Synced },
+            Ok(ApplyOutcome::Applied) | Ok(ApplyOutcome::Failed(_)) => State::Disconnected { notice, reload: ReloadState::Synced },
             Ok(ApplyOutcome::Busy) => State::Disconnected {
                 notice,
                 reload: ReloadState::Pending { next_check_ms: now_ms.saturating_add(RELOAD_RETRY_MS) },
@@ -365,14 +458,19 @@ pub(super) fn step(inf: &mut Inference, event: Event) -> Effects<Effect> {
         (state, Event::AccountChanged) => match state {
             State::Disconnected { notice, reload } => State::Disconnected { notice, reload },
             State::Applying { pending, .. } => {
+                pending.completion.failure("The Athelia account changed during connection. Return to Athelia and try again.", false);
                 msg(&mut fx, Effect::DiscardCleanup(pending.cleanup));
+                cancel_and_reload(inf, "identity_changed", now_ms)
+            }
+            State::Exchanging { completion, .. } => {
+                completion.failure("The Athelia account changed during connection. Return to Athelia and try again.", false);
                 cancel_and_reload(inf, "identity_changed", now_ms)
             }
             State::WaitingBrowser { stop, .. } => {
                 stop.store(true, Ordering::SeqCst);
                 cancel_and_reload(inf, "identity_changed", now_ms)
             }
-            State::StartingBrowser { .. } | State::Exchanging { .. } | State::Connected { .. } | State::Blocked { .. } | State::Restoring { .. } | State::Disconnecting { .. } | State::Checking => {
+            State::StartingBrowser { .. } | State::Connected { .. } | State::Blocked { .. } | State::Restoring { .. } | State::Disconnecting { .. } | State::Checking => {
                 cancel_and_reload(inf, "identity_changed", now_ms)
             }
         },

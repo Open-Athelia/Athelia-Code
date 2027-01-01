@@ -4,7 +4,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,8 +24,65 @@ pub(super) const CALLBACK_PATH: &str = "/athelia/desktop/callback";
 pub(super) const FLOW_TIMEOUT_MS: i64 = 600_000;
 const ACCEPT_POLL: Duration = Duration::from_millis(20);
 const IO_TIMEOUT: Duration = Duration::from_millis(800);
+const PAGE_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_HEAD_BYTES: usize = 8 * 1024;
 const MAX_HEADERS: usize = 64;
+
+/// Final browser-page state. Success is resolved only after the desktop has accepted the
+/// credentials, the managed sidecar has reloaded, and the live provider/model catalogue is
+/// confirmed ready. Failures never contain credentials or deep-link data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum BrowserPageResult {
+    Success,
+    Failure { message: String, retry_apply: bool },
+}
+
+#[derive(Debug)]
+pub(super) struct BrowserCompletion {
+    state: Mutex<Option<BrowserPageResult>>,
+    signal: Condvar,
+}
+
+impl BrowserCompletion {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self { state: Mutex::new(None), signal: Condvar::new() })
+    }
+
+    pub(super) fn success(&self) {
+        self.resolve(BrowserPageResult::Success);
+    }
+
+    pub(super) fn failure(&self, message: impl Into<String>, retry_apply: bool) {
+        self.resolve(BrowserPageResult::Failure { message: message.into(), retry_apply });
+    }
+
+    fn resolve(&self, result: BrowserPageResult) {
+        let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.is_none() {
+            *guard = Some(result);
+            self.signal.notify_all();
+        }
+    }
+
+    fn wait(&self, timeout: Duration) -> Option<BrowserPageResult> {
+        let deadline = Instant::now() + timeout;
+        let mut guard = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if let Some(result) = guard.clone() {
+                return Some(result);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let (next, _) = self
+                .signal
+                .wait_timeout(guard, deadline.saturating_duration_since(now))
+                .unwrap_or_else(|error| error.into_inner());
+            guard = next;
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ConnectMode {
@@ -57,6 +114,7 @@ pub(super) struct BrowserFlow {
     pub(super) redirect_uri: String,
     pub(super) authorize_url: String,
     pub(super) expires_at_ms: i64,
+    pub(super) completion: Arc<BrowserCompletion>,
 }
 
 pub(super) struct BrowserStart {
@@ -119,9 +177,11 @@ pub(super) fn begin_flow(
     let thread_stop = Arc::clone(&stop);
     let expected_state = state.clone();
     let deadline = Instant::now() + flow_timeout();
+    let completion = BrowserCompletion::new();
+    let thread_completion = Arc::clone(&completion);
     thread::Builder::new()
         .name("athelia-oauth-loopback".into())
-        .spawn(move || listen(listener, port, expected_state, deadline, thread_stop, deliver))
+        .spawn(move || listen(listener, port, expected_state, deadline, thread_stop, thread_completion, deliver))
         .map_err(|_| "local_listener_unavailable".to_owned())?;
     let expires_at_ms = http::now_ms().saturating_add(FLOW_TIMEOUT_MS);
     Ok(BrowserStart {
@@ -135,6 +195,7 @@ pub(super) fn begin_flow(
             redirect_uri,
             authorize_url: url.to_string(),
             expires_at_ms,
+            completion,
         },
         stop,
     })
@@ -186,14 +247,119 @@ fn parse_query(target: &str) -> Result<CallbackQuery, String> {
     Ok(CallbackQuery { code, error, state })
 }
 
-fn write_response(stream: &mut TcpStream, status: u16, reason: &str, body: &str) {
-    let response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes());
+const PAGE_STYLE: &str = r#":root{color-scheme:light dark;--bg:#f5f5f2;--card:#fff;--ink:#171717;--muted:#666;--line:#ddd;--accent:#111}@media (prefers-color-scheme:dark){:root{--bg:#0b0b0c;--card:#141416;--ink:#f2f2ef;--muted:#a3a3a3;--line:#2a2a2d;--accent:#f2f2ef}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}.wrap{width:min(520px,calc(100% - 32px));padding:32px 0}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:30px}.brand{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:-.02em;font-size:17px}.mark{width:24px;height:24px;border:1px solid var(--ink);border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700}h1{font-size:24px;letter-spacing:-.03em;margin:22px 0 8px}p{margin:0 0 12px;color:var(--muted)}.muted{font-size:13px}.actions{display:flex;gap:10px;margin-top:22px}a.button{display:inline-flex;align-items:center;justify-content:center;height:38px;padding:0 16px;border-radius:9px;background:var(--accent);color:var(--card);font-weight:600;text-decoration:none}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:8px;animation:pulse 1.4s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:.25}50%{opacity:1}}@media (prefers-reduced-motion:reduce){.dot{animation:none}}"#;
+
+fn escape_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 16);
+    for ch in raw.chars().take(500) {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            '\n' | '\r' | '\t' => out.push(' '),
+            ch if ch.is_control() => {}
+            ch => out.push(ch),
+        }
+    }
+    out
+}
+
+fn brand_html() -> &'static str {
+    r#"<div class="brand"><span class="mark">A</span><span>Athelia</span></div>"#
+}
+
+fn page_open(title: &str) -> String {
+    format!("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>{PAGE_STYLE}</style></head><body><main class=\"wrap\">")
+}
+
+fn final_html(result: &BrowserPageResult) -> String {
+    match result {
+        BrowserPageResult::Success => format!(
+            "<style>#connecting{{display:none}}</style><section id=\"final\" class=\"card\" role=\"status\">{brand}<h1>Athelia is ready</h1><p>The Athelia desktop app is signed in and the local workspace provider is ready. You can send messages now.</p><div class=\"actions\"><a class=\"button\" href=\"athelia://connect\" rel=\"noreferrer\">Open Athelia</a></div><p class=\"muted\">Your browser may ask permission to open Athelia. This link contains no account data, code or key.</p><p class=\"muted\">If nothing opens, switch back to the Athelia window.</p></section></main></body></html>",
+            brand = brand_html()
+        ),
+        BrowserPageResult::Failure { message, retry_apply } => {
+            let retry = if *retry_apply {
+                "Return to the Athelia window and choose Retry setup. You do not need to sign in again."
+            } else {
+                "Return to the Athelia window and choose Sign in with Athelia to try again."
+            };
+            format!(
+                "<style>#connecting{{display:none}}</style><section id=\"final\" class=\"card\" role=\"alert\">{brand}<h1>Connection not completed</h1><p>{message}</p><p class=\"muted\">{retry}</p><p class=\"muted\">This page contains no credentials. Keep this tab open only until you return to Athelia.</p></section></main></body></html>",
+                brand = brand_html(),
+                message = escape_html(message),
+            )
+        }
+    }
+}
+
+fn response_headers(status: u16, reason: &str, body_headers: &str) -> String {
+    format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\r\nConnection: close\r\n{body_headers}\r\n"
+    )
+}
+
+fn write_html(stream: &mut TcpStream, status: u16, reason: &str, body: String) {
+    let headers = response_headers(status, reason, &format!("Content-Length: {}\r\n", body.len()));
+    let _ = stream.write_all(headers.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
     let _ = stream.flush();
     let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+fn write_simple_page(stream: &mut TcpStream, status: u16, reason: &str, title: &str, message: &str) {
+    let body = format!(
+        "{}<section class=\"card\">{brand}<h1>{title}</h1><p>{message}</p></section></main></body></html>",
+        page_open(&escape_html(title)),
+        brand = brand_html(),
+        title = escape_html(title),
+        message = escape_html(message),
+    );
+    write_html(stream, status, reason, body);
+}
+
+fn write_connecting_page(stream: &mut TcpStream) -> std::io::Result<()> {
+    let headers = response_headers(200, "OK", "Transfer-Encoding: chunked\r\n");
+    stream.write_all(headers.as_bytes())?;
+    let opening = format!(
+        "{}<section id=\"connecting\" class=\"card\">{brand}<h1>Connecting Athelia</h1><p><span class=\"dot\"></span>Finishing setup with the Athelia desktop app.</p><p class=\"muted\">Keep this tab open. Success is shown only after the desktop confirms the local workspace provider is ready.</p></section>",
+        page_open("Connecting Athelia"),
+        brand = brand_html(),
+    );
+    write_chunk(stream, opening.as_bytes())?;
+    stream.flush()
+}
+
+fn finish_connecting_page(stream: &mut TcpStream, result: BrowserPageResult) {
+    let _ = write_chunk(stream, final_html(&result).as_bytes());
+    let _ = stream.write_all(b"0\r\n\r\n");
+    let _ = stream.flush();
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+fn write_chunk(stream: &mut TcpStream, bytes: &[u8]) -> std::io::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    stream.write_all(format!("{:x}\r\n", bytes.len()).as_bytes())?;
+    stream.write_all(bytes)?;
+    stream.write_all(b"\r\n")
+}
+
+fn callback_failure(code: &str) -> BrowserPageResult {
+    BrowserPageResult::Failure {
+        message: match code {
+            "access_denied" => "The Athelia connection was declined in the browser.".to_owned(),
+            "state_mismatch" | "invalid_callback" | "invalid_method" => "The browser callback could not be verified.".to_owned(),
+            "invalid_request" | "server_error" | "temporarily_unavailable" | "authorization_failed" => {
+                "The Athelia authorization was not completed.".to_owned()
+            }
+            _ => "The Athelia connection could not be completed.".to_owned(),
+        },
+        retry_apply: false,
+    }
 }
 
 fn read_head(stream: &mut TcpStream) -> Result<String, ()> {
@@ -221,7 +387,15 @@ fn read_head(stream: &mut TcpStream) -> Result<String, ()> {
     String::from_utf8(raw[..raw.len() - 4].to_vec()).map_err(|_| ())
 }
 
-fn listen(listener: TcpListener, port: u16, expected_state: String, deadline: Instant, stop: Arc<AtomicBool>, deliver: impl FnOnce(CallbackOutcome) + Send + 'static) {
+fn listen(
+    listener: TcpListener,
+    port: u16,
+    expected_state: String,
+    deadline: Instant,
+    stop: Arc<AtomicBool>,
+    completion: Arc<BrowserCompletion>,
+    deliver: impl FnOnce(CallbackOutcome) + Send + 'static,
+) {
     let host = format!("127.0.0.1:{port}");
     let mut delivered = false;
     let mut deliver = Some(deliver);
@@ -247,7 +421,7 @@ fn listen(listener: TcpListener, port: u16, expected_state: String, deadline: In
                 stream.set_read_timeout(Some(IO_TIMEOUT)).ok();
                 stream.set_write_timeout(Some(IO_TIMEOUT)).ok();
                 let Ok(head) = read_head(&mut stream) else {
-                    write_response(&mut stream, 400, "Bad Request", "Invalid request.");
+                    write_simple_page(&mut stream, 400, "Bad Request", "Invalid request", "This callback request could not be read.");
                     continue;
                 };
                 let mut lines = head.split("\r\n");
@@ -257,7 +431,7 @@ fn listen(listener: TcpListener, port: u16, expected_state: String, deadline: In
                 let target = parts.next().unwrap_or("");
                 let version = parts.next().unwrap_or("");
                 if version != "HTTP/1.1" || parts.next().is_some() {
-                    write_response(&mut stream, 400, "Bad Request", "Invalid request.");
+                    write_simple_page(&mut stream, 400, "Bad Request", "Invalid request", "This callback request is not valid.");
                     continue;
                 }
                 let mut host_ok = false;
@@ -280,43 +454,53 @@ fn listen(listener: TcpListener, port: u16, expected_state: String, deadline: In
                     }
                 }
                 if !host_ok {
-                    write_response(&mut stream, 403, "Forbidden", "Request host is not allowed.");
+                    write_simple_page(&mut stream, 403, "Forbidden", "Request refused", "This callback request came from an unexpected address.");
                     continue;
                 }
                 let path = target.split('?').next().unwrap_or("");
                 if path != CALLBACK_PATH {
-                    write_response(&mut stream, 404, "Not Found", "Not found.");
+                    write_simple_page(&mut stream, 404, "Not Found", "Not found", "This page is not available.");
                     continue;
                 }
                 if method != "GET" {
-                    write_response(&mut stream, 405, "Method Not Allowed", "Method not allowed.");
+                    write_simple_page(&mut stream, 405, "Method Not Allowed", "Request refused", "This callback requires a normal browser navigation.");
                     finish(CallbackOutcome::Invalid("invalid_method".to_owned()));
                     break;
                 }
                 let Ok(query) = parse_query(target) else {
-                    write_response(&mut stream, 400, "Bad Request", "Invalid callback.");
+                    write_simple_page(&mut stream, 400, "Bad Request", "Connection not completed", "The browser callback could not be verified.");
                     finish(CallbackOutcome::Invalid("invalid_callback".to_owned()));
                     break;
                 };
                 if query.state.as_deref().is_none_or(|s| !ct_eq(s, &expected_state)) {
-                    write_response(&mut stream, 400, "Bad Request", "Invalid callback state.");
+                    write_simple_page(&mut stream, 400, "Bad Request", "Connection not completed", "The browser callback could not be verified. Return to Athelia and start again.");
                     finish(CallbackOutcome::Invalid("state_mismatch".to_owned()));
                     break;
                 }
                 if let Some(error) = query.error {
                     let allowed = matches!(error.as_str(), "access_denied" | "invalid_request" | "server_error" | "temporarily_unavailable");
                     let code = if allowed { error } else { "authorization_failed".to_owned() };
-                    write_response(&mut stream, 200, "OK", "Athelia connection was not completed. You can return to the app.");
+                    let failure = callback_failure(&code);
+                    let body = format!("{}{}", page_open("Connection not completed"), final_html(&failure));
+                    write_html(&mut stream, 200, "OK", body);
                     finish(CallbackOutcome::Denied(code));
                     break;
                 }
                 let Some(code) = query.code.filter(|c| valid_code(c)) else {
-                    write_response(&mut stream, 400, "Bad Request", "Invalid callback.");
+                    write_simple_page(&mut stream, 400, "Bad Request", "Connection not completed", "The browser callback could not be verified. Return to Athelia and start again.");
                     finish(CallbackOutcome::Invalid("invalid_callback".to_owned()));
                     break;
                 };
-                write_response(&mut stream, 200, "OK", "Athelia connection complete. You can return to the app.");
+                // Keep this browser response open with a branded connecting page until the desktop
+                // has accepted the grant, reloaded the managed sidecar, and verified readiness.
+                let _ = write_connecting_page(&mut stream);
                 finish(CallbackOutcome::Code(code));
+                let wait = deadline.saturating_duration_since(Instant::now()).min(PAGE_TIMEOUT);
+                let result = completion.wait(wait).unwrap_or(BrowserPageResult::Failure {
+                    message: "Timed out waiting for the Athelia desktop app to finish setup.".to_owned(),
+                    retry_apply: true,
+                });
+                finish_connecting_page(&mut stream, result);
                 break;
             }
             Err(err) if err.kind() == ErrorKind::WouldBlock => thread::sleep(ACCEPT_POLL),

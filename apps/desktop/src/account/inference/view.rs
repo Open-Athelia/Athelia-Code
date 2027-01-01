@@ -153,11 +153,18 @@ fn state_actions(s: &App, p: &Pal) -> (String, String, Vec<El>) {
                 action_button(p, "athelia-connect-close", "Done", true, false, |s, tx| close_connect(s, tx)),
             ],
         ),
-        State::Blocked { kind, .. } => (
+        State::Blocked { kind, notice, .. } => (
             "Connection needs attention".to_owned(),
-            kind.message().to_owned(),
+            notice.clone().unwrap_or_else(|| kind.message().to_owned()),
             vec![
-                action_button(p, "athelia-connect-retry", "Retry", true, false, |s, tx| reconcile_now(s, tx)),
+                action_button(
+                    p,
+                    "athelia-connect-retry",
+                    if *kind == BlockKind::ProviderUnavailable { "Retry setup" } else { "Retry" },
+                    true,
+                    false,
+                    |s, tx| reconcile_now(s, tx),
+                ),
                 action_button(p, "athelia-connect-close", "Close", false, false, |s, tx| close_connect(s, tx)),
             ],
         ),
@@ -320,9 +327,20 @@ pub(crate) fn welcome(s: &App, p: &Pal) -> Option<El> {
                 ApplyStage::WaitingForIdle { .. } => "Connection secured. Finishing setup after the current response.".to_owned(),
             });
         }
-        Some(State::Blocked { kind, .. }) => {
-            detail = Some(kind.message().to_owned());
-            actions.push(action_button(p, "athelia-welcome-retry", "Retry", true, false, |s, tx| reconcile_now(s, tx)).h(36.0).px(18.0));
+        Some(State::Blocked { kind, notice, .. }) => {
+            detail = Some(notice.clone().unwrap_or_else(|| kind.message().to_owned()));
+            actions.push(
+                action_button(
+                    p,
+                    "athelia-welcome-retry",
+                    if *kind == BlockKind::ProviderUnavailable { "Retry setup" } else { "Retry" },
+                    true,
+                    false,
+                    |s, tx| reconcile_now(s, tx),
+                )
+                .h(36.0)
+                .px(18.0),
+            );
         }
         Some(State::Disconnecting { .. }) => {
             wait = true;
@@ -377,9 +395,20 @@ pub(crate) fn required_banner(s: &App, p: &Pal) -> Option<El> {
         DeliveryBlock::Connection => {
             let (mut title, mut detail, can_connect) = super::required_connection_copy(s);
             let active_turn = matches!(&*s.route, crate::Route::Session { id, .. } if s.busy(id));
-            if active_turn && matches!(s.kernel.slots.try_untracked(&INFERENCE_SLOT).map(|i| &i.state), Some(State::Disconnected { .. } | State::Blocked { .. })) {
+            let is_disconnected = matches!(
+                s.kernel.slots.try_untracked(&INFERENCE_SLOT).map(|i| &i.state),
+                Some(State::Disconnected { .. })
+            );
+            let is_blocked = matches!(
+                s.kernel.slots.try_untracked(&INFERENCE_SLOT).map(|i| &i.state),
+                Some(State::Blocked { .. })
+            );
+            if active_turn && is_disconnected {
                 title = "Athelia connection required for the next message".to_owned();
                 detail = "This response keeps running. Reconnect in your browser to send another message; your draft and history are preserved.".to_owned();
+            } else if active_turn && is_blocked {
+                title = "Athelia connection needs attention for the next message".to_owned();
+                detail = "This response keeps running. Choose Retry setup to apply your saved Athelia connection; you do not need to sign in again. Your draft and history are preserved.".to_owned();
             }
             let busy = matches!(
                 s.kernel.slots.try_untracked(&INFERENCE_SLOT).map(|i| &i.state),
@@ -394,7 +423,19 @@ pub(crate) fn required_banner(s: &App, p: &Pal) -> Option<El> {
                 .gap(4.0)
                 .child(text(title).font(LABEL).color(p.text).wrap().w_full())
                 .child(text(detail).font(SMALL).color(p.muted).wrap().w_full());
-            if can_connect && s.live() {
+            if is_blocked {
+                // Blocked retains the saved grant; retry setup must never restart browser auth.
+                banner = banner.child(
+                    row().key("athelia-required-actions").gap(8.0).child(shell_button(
+                        p,
+                        "athelia-required-retry",
+                        "Retry setup",
+                        true,
+                        false,
+                        |s, tx| reconcile_now(s, tx),
+                    )),
+                );
+            } else if can_connect && s.live() {
                 let label = if dialog_open(s) { "Open sign-in" } else { "Sign in with Athelia" };
                 let on_press: fn(&mut App, &mut Tx) = if dialog_open(s) { open_connect } else { continue_connect };
                 banner = banner.child(

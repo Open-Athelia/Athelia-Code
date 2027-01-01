@@ -82,6 +82,7 @@ fn apply_event(s: &mut App, tx: &mut Tx, event: Event) {
             if !config_ok {
                 let _ = outcome.account.take();
                 if let Ok(ready) = outcome.result {
+                    ready.inference.completion.failure("The configured Athelia account changed during connection. Return to Athelia and try again.", false);
                     drop(ready.inference.cleanup);
                 }
                 outcome.result = Err("origin_changed".to_owned());
@@ -97,6 +98,7 @@ fn apply_event(s: &mut App, tx: &mut Tx, event: Event) {
                 let account_ok = adopted.unwrap_or(true);
                 if !account_ok {
                     if let Ok(ready) = outcome.result {
+                        ready.inference.completion.failure("The Athelia account changed during connection. Return to Athelia and try again.", false);
                         drop(ready.inference.cleanup);
                     }
                     outcome.result = Err("credential_changed".to_owned());
@@ -109,6 +111,10 @@ fn apply_event(s: &mut App, tx: &mut Tx, event: Event) {
                         Err(_) => false,
                     };
                     if wrong_identity {
+                        if let Ok(ready) = outcome.result {
+                            ready.inference.completion.failure("The Athelia account changed during connection. Return to Athelia and try again.", false);
+                            drop(ready.inference.cleanup);
+                        }
                         outcome.result = Err("identity_changed".to_owned());
                     }
                 }
@@ -255,7 +261,8 @@ pub(crate) fn open_connect(s: &mut App, tx: &mut Tx) {
 
 /// Exact website `athelia://connect` handoff: never takes any identity, URL or code from the
 /// link. Starts the same fresh browser PKCE/loopback flow as the explicit Connect button only
-/// when idle; a pending flow or existing connection is brought forward without a duplicate.
+/// when disconnected; a pending flow, existing connection, or retryable Blocked state is brought
+/// forward without a duplicate or a reauthorization loop.
 pub(crate) fn connect_from_deep_link(s: &mut App, tx: &mut Tx) {
     enum Action {
         Arm,
@@ -272,10 +279,17 @@ pub(crate) fn connect_from_deep_link(s: &mut App, tx: &mut Tx) {
                 inf.dialog = Dialog::Open;
                 Action::Arm
             }
-            State::Disconnected { .. } | State::Blocked { .. } => {
+            State::Disconnected { .. } => {
                 inf.deep_link_connect = false;
                 inf.dialog = Dialog::Open;
                 Action::Continue
+            }
+            State::Blocked { .. } => {
+                // Never restart browser authorization from a provider-retry state; the saved
+                // grant is still present and the dialog exposes Retry setup without reauth.
+                inf.deep_link_connect = false;
+                inf.dialog = Dialog::Open;
+                Action::Show
             }
             State::StartingBrowser { .. }
             | State::WaitingBrowser { .. }
@@ -311,11 +325,11 @@ fn drive_deep_link_connect(s: &mut App, tx: &mut Tx) {
         }
         match &inf.state {
             State::Checking | State::Restoring { .. } => false,
-            State::Disconnected { .. } | State::Blocked { .. } if settled => {
+            State::Disconnected { .. } if settled => {
                 inf.deep_link_connect = false;
                 true
             }
-            State::Disconnected { .. } | State::Blocked { .. } => false,
+            State::Disconnected { .. } => false,
             _ => {
                 inf.deep_link_connect = false;
                 false
@@ -367,7 +381,19 @@ pub(crate) fn reconcile_now(s: &mut App, tx: &mut Tx) {
     let action = {
         let Some(inf) = s.kernel.slots.try_get_mut(&INFERENCE_SLOT) else { return };
         match &inf.state {
-            State::Connected { identity, key, .. } | State::Blocked { identity, key, .. } => {
+            State::Connected { identity, key, .. } => {
+                inf.generation = inf.generation.wrapping_add(1);
+                let id = inf.generation;
+                Some(Action::Reconcile { id, identity: identity.clone(), key: key.clone() })
+            }
+            State::Blocked { identity, kind: BlockKind::ProviderUnavailable, .. } => {
+                // Retry setup re-applies the already-saved device grant after fixing the local
+                // sidecar/readiness failure; no second browser authorization is required.
+                inf.generation = inf.generation.wrapping_add(1);
+                let id = inf.generation;
+                Some(Action::ApplyPending { id, identity: identity.clone() })
+            }
+            State::Blocked { identity, key, .. } => {
                 inf.generation = inf.generation.wrapping_add(1);
                 let id = inf.generation;
                 Some(Action::Reconcile { id, identity: identity.clone(), key: key.clone() })
@@ -640,7 +666,11 @@ pub(crate) fn required_connection_copy(s: &App) -> (String, String, bool) {
             notice.clone().unwrap_or_else(|| format!("Connected with a device-bound key ({}) using your plan limits and usage.", key.prefix)),
             false,
         ),
-        State::Blocked { kind, .. } => ("Connection needs attention".to_owned(), kind.message().to_owned(), true),
+        State::Blocked { kind, notice, .. } => (
+            "Connection needs attention".to_owned(),
+            notice.clone().unwrap_or_else(|| kind.message().to_owned()),
+            false,
+        ),
         State::Disconnecting { .. } => ("Disconnecting Athelia".to_owned(), "Revoking the inference connection on the server.".to_owned(), false),
     }
 }
